@@ -22,7 +22,8 @@ app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(str(BASE / "templates" / "index.html"))
+    # no-cache: otherwise the browser keeps an old page that points at old assets
+    return FileResponse(str(BASE / "templates" / "index.html"), headers={"Cache-Control": "no-cache"})
 
 
 # ---------- models ----------

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/static/style.css?v=27" />
+  <link rel="stylesheet" href="/static/style.css?v=28" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
@@ -16,7 +16,7 @@
 <body>
 <header>
   <div class="brand">
-    <img class="logo-218" src="/static/br218_bold.png?v=27" alt="BR 218" />
+    <img class="logo-218" src="/static/br218_bold.png?v=28" alt="BR 218" />
     <span class="wordmark">Event&nbsp;<span class="wm-train">TRAIN</span>er</span>
   </div>
   <div id="connStatus" class="conn-status">…</div>
@@ -46,8 +46,8 @@
     <div id="suggestBox"></div>
 
     <div class="dash-period">
-      <span class="muted">Auswertungszeitraum (Karten &amp; Aktivitäten):</span>
-      <select id="dashPeriod">
+      <h3>Rückblick</h3>
+      <select id="dashPeriod" title="Zeitraum für Kennzahlen &amp; Aktivitäten">
         <option value="4">4 Wochen</option>
         <option value="12" selected>12 Wochen</option>
         <option value="26">26 Wochen</option>
@@ -59,11 +59,6 @@
     <div class="cards" id="statCards"></div>
 
     <div class="panel">
-      <h3>Fitness &amp; Form</h3>
-      <div id="formMini"></div>
-    </div>
-
-    <div class="panel">
       <div class="panel-head">
         <h3>Letzte Aktivitäten</h3>
         <div class="table-tools">
@@ -71,7 +66,6 @@
             <button data-s="all" class="active">Alle</button>
             <button data-s="run">Laufen</button>
             <button data-s="bike">Rad</button>
-            <button data-s="swim">Schwimmen</button>
             <button data-s="strength">Kraft</button>
           </div>
         </div>
@@ -87,6 +81,7 @@
           <th class="sortable" data-key="pace">Tempo</th>
         </tr></thead><tbody></tbody></table>
       </div>
+      <button class="ghost sm hidden" id="actMore" style="margin-top:8px"></button>
     </div>
   </section>
 
@@ -310,6 +305,6 @@
 </div>
 
 <footer>Lokal auf deinem Rechner · Daten in <code>data/trainer.db</code></footer>
-<script src="/static/app.js?v=27"></script>
+<script src="/static/app.js?v=28"></script>
 </body>
 </html>

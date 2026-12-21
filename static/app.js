@@ -1,7 +1,7 @@
 // ---------- state ----------
 let activeTab = "dashboard";
 let allActs = [];
-let actFilter = "all", actSort = "date", actDir = -1, dashWeeks = 12;
+let actFilter = "all", actSort = "date", actDir = -1, dashWeeks = 12, actAll = false;
 let volSport = "all", mapSportF = "all";
 const wcfg = { metric: "km", weeks: 12, stacked: true };
 let volumeChart, formChart, effChart;
@@ -60,7 +60,7 @@ async function loadDashboard() {
     api(`/api/summary?sport=all&weeks=${dashWeeks}`),
     api("/api/activities?sport=all&limit=500"),
   ]);
-  renderSuggest(sug); renderFormMini(form); renderCards(sum);
+  renderSuggest(sug); renderCards(sum, form);
   allActs = acts; renderActs();
 }
 $("#dashPeriod").onchange = e => { dashWeeks = +e.target.value; loadDashboard(); };
@@ -88,30 +88,28 @@ function renderSuggest(s) {
         <div class="today-title"><span class="dot ${t.sport}"></span>${t.title}
           <span class="i-${t.intensity}" style="font-size:14px">· ${t.intensity}</span></div>
         ${t.detail ? `<div class="today-detail"><b>${t.detail.dur}${t.detail.dist ? ' · ' + t.detail.dist : ''}</b> — ${t.detail.text}</div>` : ""}
-        ${t.note ? `<div class="today-note">${t.note}</div>` : ""}
+        ${t.note && !t.note.startsWith("Heute von dir") ? `<div class="today-note">${t.note}</div>` : ""}
       </div>
-      <div class="goal-chip">Ziel${g.is_default ? " (Default)" : ""}<br><b>${g.name}</b><br>in ${g.days_left} Tagen</div>
     </div>
     ${renderFill(s.fill)}
     ${warns}
     ${racePrepHTML(s.race_prep, true)}
-    <details open><summary style="cursor:pointer;margin-top:12px;color:var(--accent);font-weight:500">Diese Woche (Mo–So)${phaseHead(s.phase)} – zum Anpassen antippen</summary>
+    <details open class="wk"><summary>Diese Woche${phaseHead(s.phase)}</summary>
       <div class="week7">${s.week.map(dayCard).join("")}</div>
-      <div class="rebal-bar">
-        <button class="ghost" onclick="rebalanceWeek('${s.week[0].date}')">🔄 Rest dieser Woche anpassen</button>
-        <button class="ghost" onclick="pushWeek('${s.week[0].date}', this)">⌚ Woche an Garmin senden</button>
-        <button class="ghost" onclick="resetWeek('${s.week[0].date}')">↺ Auto-Plan</button>
-        <span class="muted">★ = Schlüsseleinheit${s.has_event ? " (wird bei Event geschützt)" : ""}</span>
-      </div>
-      <div class="msg push-week-msg"></div>
+      ${weekBar(s.week[0].date, true)}
     </details>
-    ${s.next_week ? `<details open style="margin-top:6px"><summary style="cursor:pointer;color:var(--accent);font-weight:500">Kommende Woche (Mo–So)${phaseHead(s.next_phase)}</summary>
+    ${s.next_week ? `<details class="wk"><summary>Nächste Woche${phaseHead(s.next_phase)}</summary>
       <div class="week7">${s.next_week.map(dayCard).join("")}</div>
-      <div class="rebal-bar"><button class="ghost" onclick="rebalanceWeek('${s.next_week[0].date}')">🔄 Diese Woche anpassen</button>
-        <button class="ghost" onclick="pushWeek('${s.next_week[0].date}', this)">⌚ Woche an Garmin senden</button></div>
-      <div class="msg push-week-msg"></div></details>` : ""}
-    <p class="muted" style="margin-top:8px">Tippe einen Tag an (tauschen, kürzen, Pausentag). „Rest dieser Woche anpassen" ordnet nur die Tage <b>nach</b> dem bearbeiteten Tag neu – nie rückwirkend.</p>
+      ${weekBar(s.next_week[0].date, false)}</details>` : ""}
   </div>`;
+}
+// compact week actions; the "how it works" text lives in the tooltips
+function weekBar(monday, current) {
+  return `<div class="rebal-bar">
+      <button class="ghost sm" title="Ordnet die Tage NACH dem zuletzt bearbeiteten Tag neu – nie rückwirkend. Tag antippen = tauschen, kürzen, Pausentag." onclick="rebalanceWeek('${monday}')">🔄 Anpassen</button>
+      <button class="ghost sm" title="Schickt die Einheiten der Woche als Workouts in deinen Garmin-Kalender" onclick="pushWeek('${monday}', this)">⌚ An Garmin</button>
+      ${current ? `<button class="ghost sm" title="Eigene Änderungen dieser Woche verwerfen" onclick="resetWeek('${monday}')">↺ Auto-Plan</button>` : ""}
+    </div><div class="msg push-week-msg"></div>`;
 }
 function warnHidden(monday) {
   try { return JSON.parse(localStorage.getItem(`hideWarn_${monday}`) || "[]"); } catch { return []; }
@@ -128,20 +126,20 @@ function phaseHead(ph) {
     + (ph.ramp_start ? ` <span class="ramp-tag">＋1 Lauf ab dieser Woche (${ph.runs} Läufe)</span>` : "");
 }
 function dayCard(d) {
-  const marks = (d.edited ? '<span class="edit-dot" title="angepasst">✎</span>' : '')
-    + (d.important && !d.done ? '<span class="key-star" title="Schlüsseleinheit">★</span>' : '');
+  const marks = d.edited ? '<span class="edit-dot" title="von dir angepasst">✎</span>' : '';
+  const rest = d.kind === "rest";
   const keyTag = d.important && !d.done ? '<div class="key-tag">★ Schlüssel</div>'
     : d.skipped ? '<div class="skip-tag">😴 pausiert</div>'
     : d.moved ? '<div class="moved-tag">↪ verschoben ✓</div>'
     : d.moved_from ? `<div class="moved-tag">↩ statt ${d.moved_from}</div>` : '';
-  return `<div class="day ${d.is_today ? 'today' : ''} ${d.edited ? 'edited' : ''} ${d.past ? 'past' : ''} ${d.skipped ? 'skipped' : ''} ${d.important && !d.done ? 'important' : ''}" onclick="openDayEditor('${d.date}')" title="${((d.detail && d.detail.text) || '').replace(/"/g, '&quot;')}">
+  return `<div class="day ${d.is_today ? 'today' : ''} ${d.edited ? 'edited' : ''} ${d.past ? 'past' : ''} ${d.skipped ? 'skipped' : ''} ${d.important && !d.done ? 'important' : ''} int-${d.intensity}" onclick="openDayEditor('${d.date}')" title="${((d.detail && d.detail.text) || '').replace(/"/g, '&quot;')}">
       ${marks}
       <div class="dn">${d.day} ${fmtDateShort(d.date)}${d.done ? ' ✓' : ''}</div>
       ${keyTag}
       <div class="ds"><span class="dot ${d.sport}"></span>${d.skipped ? '<s>' + d.title + '</s>' : d.title}</div>
-      <div class="dmeta">${d.detail ? d.detail.dur + (d.detail.dist ? ' · ' + d.detail.dist : '') : ''}</div>
-      <div class="i-${d.intensity}" style="font-size:11px">${d.skipped ? 'stattdessen Ruhetag' : d.moved ? '' : d.intensity}</div>
-      ${d.check ? `<div class="chk chk-${d.check.ok === true ? "ok" : d.check.ok === false ? "warn" : "neutral"}" title="${d.check.text.replace(/"/g, '&quot;')}">${d.check.ok === true ? "✓" : d.check.ok === false ? "⚠" : "≈"} ${d.check.short}</div>` : ""}</div>`;
+      ${rest ? "" : `<div class="dmeta">${d.detail ? d.detail.dur + (d.detail.dist ? ' · ' + d.detail.dist : '') : ''}</div>`}
+      ${d.skipped ? '<div class="i-leicht" style="font-size:11px">stattdessen Ruhetag</div>' : ""}
+      ${d.check ? `<div class="sic sic-${d.check.ok === true ? "ok" : d.check.ok === false ? "warn" : "neutral"}" title="${d.check.text.replace(/"/g, '&quot;')}">${d.check.ok === true ? "✓" : d.check.ok === false ? "⚠" : "≈"} ${d.check.short}</div>` : ""}</div>`;
 }
 
 const SESSION_MENU = {
@@ -266,18 +264,6 @@ async function resetOverride(date) {
 $("#dayModalClose").onclick = () => $("#dayModal").classList.add("hidden");
 $("#dayModal").onclick = e => { if (e.target.id === "dayModal") $("#dayModal").classList.add("hidden"); };
 
-function renderFormMini(f) {
-  const box = $("#formMini");
-  if (!f || !f.available) { box.innerHTML = `<p class="muted">Noch nicht genug Daten.</p>`; return; }
-  box.innerHTML = `<div class="form-mini">
-    <div class="form-nums">
-      <div class="fn"><div class="fv" style="color:var(--fitness)">${f.fitness}</div><div class="fk">Fitness</div></div>
-      <div class="fn"><div class="fv" style="color:var(--fatigue)">${f.fatigue}</div><div class="fk">Ermüdung</div></div>
-      <div class="fn"><div class="fv" style="color:${f.form >= 0 ? 'var(--form)' : 'var(--fatigue)'}">${f.form > 0 ? '+' : ''}${f.form}</div><div class="fk">Form</div></div>
-    </div>
-    <div><span class="form-state state-${f.state}">${f.message}</span></div>
-  </div>${FORM_EXPLAIN}`;
-}
 const FORM_EXPLAIN = `<details class="explain"><summary>Was bedeuten diese Werte?</summary><div class="explain-body">
   Modell aus dem Ausdauersport (Fitness-/Ermüdungs-Modell, auch „PMC"). Jede Einheit erzeugt eine <b>Trainingslast</b> (aus Garmins Training Load bzw. Dauer × Intensität).<br>
   • <b>Fitness (CTL)</b> = gleitender 42-Tage-Schnitt deiner Last. Steigt langsam, spiegelt deine <b>Grundform</b>. Hoch = viel trainiert über Wochen.<br>
@@ -289,16 +275,18 @@ const SPORT_LABEL = { run: "Laufen", bike: "Rad", swim: "Schwimmen", strength: "
 // Garmin activity type → readable label (Yoga etc. are stored as sport "other")
 const TYPE_LABEL = { yoga: "Yoga", hiit: "HIIT", strength_training: "Kraft", indoor_cardio: "Cardio", elliptical: "Crosstrainer",
   fitness_equipment: "Fitness", cross_country_skiing_ws: "Langlauf", badminton: "Badminton", hiking: "Wandern" };
-function renderCards(s) {
+function renderCards(s, f) {
   const c = (l, v, sub, cls) => `<div class="card ${cls}"><div class="label">${l}</div><div class="value">${v}</div><div class="sub">${sub}</div></div>`;
   const cards = [
-    c("Aktivitäten", s.run.count + s.bike.count + s.swim.count, `letzte ${s.weeks} Wochen`, "accent"),
-    c("Volumen / Woche", `${s.weekly_hours} h`, `${s.weekly_km} km Lauf+Rad`, "accent"),
+    c("Ø pro Woche", `${s.weekly_hours} h`, `${s.weekly_km} km Lauf+Rad`, "accent"),
     c("Laufen", `${s.run.km} km`, `${s.run.count}× · längster ${s.run.longest_km} km`, "run"),
     c("Rad", `${s.bike.km} km`, `${s.bike.count}× · längster ${s.bike.longest_km} km`, "bike"),
   ];
   if (s.swim.count) cards.push(c("Schwimmen", `${(s.swim.meters / 1000).toFixed(1)} km`, `${s.swim.count}× · ${s.swim.hours} h`, "swim"));
-  if (s.avg_run_pace_min_km) { const p = s.avg_run_pace_min_km; cards.push(c("Ø Lauf-Pace", `${~~p}:${pad(Math.round((p - ~~p) * 60))}`, "min/km", "run")); }
+  // Form (TSB) as one card — the full curve + explanation lives in Analyse
+  if (f && f.available) cards.push(`<div class="card accent" style="cursor:pointer" title="Fitness ${f.fitness} · Ermüdung ${f.fatigue} – Verlauf & Erklärung im Analyse-Tab" onclick="document.querySelector('[data-tab=analyse]').click()">
+      <div class="label">Form</div><div class="value" style="color:${f.form >= 0 ? 'var(--form)' : 'var(--fatigue)'}">${f.form > 0 ? '+' : ''}${f.form}</div>
+      <div class="sub">${f.message}</div></div>`);
   $("#statCards").innerHTML = cards.join("");
 }
 
@@ -311,7 +299,11 @@ function renderActs() {
     const vx = ACT_VAL[actSort](x), vy = ACT_VAL[actSort](y);
     const cmp = typeof vx === "string" ? vx.localeCompare(vy) : vx - vy;
     return cmp * actDir;
-  }).slice(0, 50);
+  });
+  const total = list.length;
+  list = list.slice(0, actAll ? 50 : 10);
+  $("#actMore").textContent = total > 10 ? (actAll ? "Weniger anzeigen" : `Alle ${Math.min(total, 50)} anzeigen`) : "";
+  $("#actMore").classList.toggle("hidden", total <= 10);
   const tb = $("#actTable tbody");
   tb.innerHTML = list.length ? list.map(a => `<tr onclick="openDetail(${a.id})">
     <td>${fmtDate(a.start_time)}</td>
@@ -324,6 +316,7 @@ function renderActs() {
     if (th.dataset.key === actSort) { const sp = document.createElement("span"); sp.className = "arrow"; sp.textContent = actDir < 0 ? " ▼" : " ▲"; th.appendChild(sp); }
   });
 }
+$("#actMore").onclick = () => { actAll = !actAll; renderActs(); };
 $$("#actSport button").forEach(b => b.onclick = () => { $$("#actSport button").forEach(x => x.classList.remove("active")); b.classList.add("active"); actFilter = b.dataset.s; renderActs(); });
 $$("#actTable th.sortable").forEach(th => th.onclick = () => {
   const k = th.dataset.key;
