@@ -1,0 +1,16 @@
+# persönliche Daten: Garmin-Aktivitäten (SQLite), Backups und Login-Token
+data/
+*.db
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# lokale Tool-/Editor-Einstellungen
+.claude/
+.vscode/
+.idea/
+
+# private Fotos (Repo ist öffentlich)
+static/*_original.JPG

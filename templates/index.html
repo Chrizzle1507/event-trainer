@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Garmin Event Trainer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/static/style.css?v=27" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <img class="logo-218" src="/static/br218_bold.png?v=27" alt="BR 218" />
+    <span class="wordmark">Event&nbsp;<span class="wm-train">TRAIN</span>er</span>
+  </div>
+  <div id="connStatus" class="conn-status">…</div>
+</header>
+
+<nav class="tabs">
+  <button data-tab="dashboard" class="active">Dashboard</button>
+  <button data-tab="analyse">Analyse</button>
+  <button data-tab="karte">Karte</button>
+  <button data-tab="events">Events &amp; Pläne</button>
+  <button data-tab="setup">Verbinden</button>
+</nav>
+
+<main>
+  <!-- DASHBOARD -->
+  <section id="dashboard" class="tab active">
+    <div class="hero">
+      <img class="hero-img" src="/static/12271_20240901_111622_397627646_original.JPG" alt="Zieleinlauf" />
+      <div class="hero-text">
+        <div class="hero-title" id="heroTitle">Dein Training. Dein Ziel.</div>
+      </div>
+    </div>
+    <div id="noData" class="empty hidden">
+      Noch keine Daten. Wechsle zu <b>Verbinden</b> und synchronisiere deine Garmin-Aktivitäten.
+    </div>
+
+    <div id="suggestBox"></div>
+
+    <div class="dash-period">
+      <span class="muted">Auswertungszeitraum (Karten &amp; Aktivitäten):</span>
+      <select id="dashPeriod">
+        <option value="4">4 Wochen</option>
+        <option value="12" selected>12 Wochen</option>
+        <option value="26">26 Wochen</option>
+        <option value="52">52 Wochen</option>
+        <option value="104">2 Jahre</option>
+      </select>
+    </div>
+
+    <div class="cards" id="statCards"></div>
+
+    <div class="panel">
+      <h3>Fitness &amp; Form</h3>
+      <div id="formMini"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Letzte Aktivitäten</h3>
+        <div class="table-tools">
+          <div class="seg" id="actSport">
+            <button data-s="all" class="active">Alle</button>
+            <button data-s="run">Laufen</button>
+            <button data-s="bike">Rad</button>
+            <button data-s="swim">Schwimmen</button>
+            <button data-s="strength">Kraft</button>
+          </div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="actTable"><thead><tr>
+          <th class="sortable" data-key="date">Datum</th>
+          <th class="sortable" data-key="sport">Sport</th>
+          <th class="sortable" data-key="name">Name</th>
+          <th class="sortable" data-key="dist">km</th>
+          <th class="sortable" data-key="dur">Zeit</th>
+          <th class="sortable" data-key="hr">Ø HF</th>
+          <th class="sortable" data-key="pace">Tempo</th>
+        </tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ANALYSE -->
+  <section id="analyse" class="tab">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Wochenvolumen</h3>
+        <div class="controls">
+          <div class="seg" id="volSport">
+            <button data-s="all" class="active">Alle</button>
+            <button data-s="run">Laufen</button>
+            <button data-s="bike">Rad</button>
+          </div>
+          <div class="seg" id="metricToggle">
+            <button data-metric="km" class="active">km</button>
+            <button data-metric="hours">Stunden</button>
+          </div>
+          <select id="horizon">
+            <option value="8">8 Wochen</option>
+            <option value="12" selected>12 Wochen</option>
+            <option value="26">26 Wochen</option>
+            <option value="52">52 Wochen</option>
+            <option value="104">2 Jahre</option>
+          </select>
+          <label class="chk"><input type="checkbox" id="stacked" checked /> Nach Sportart</label>
+        </div>
+      </div>
+      <canvas id="volumeChart" height="110"></canvas>
+      <div class="muted" style="font-size:12px;margin-top:6px">Tipp: Balken/Woche anklicken zeigt die Einheiten &amp; Intensität dieser Woche.</div>
+      <div id="volumeDetail"></div>
+    </div>
+
+    <div class="panel">
+      <h3>Fitness-, Ermüdungs- &amp; Formverlauf</h3>
+      <canvas id="formChart" height="110"></canvas>
+      <div id="formLegend" class="muted" style="margin-top:8px"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h3>Aerobe Effizienz <span class="hint" title="Meter pro Minute pro Herzschlag. Steigt der Wert, wirst du bei gleicher Herzfrequenz schneller – der ehrlichste Fitness-Indikator.">ⓘ</span></h3>
+        <canvas id="effChart" height="130"></canvas>
+        <div id="effNote" class="muted" style="margin-top:8px"></div>
+      </div>
+      <div class="panel">
+        <h3>Intensitätsverteilung</h3>
+        <div id="zoneBox"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Hitze-Einfluss 🌡️ <span class="muted" style="font-weight:400">· Tempo je Temperaturbereich (Laufen)</span></h3>
+        <button id="loadWeatherBtn" class="ghost">Wetterdaten laden</button>
+      </div>
+      <div id="weatherMsg" class="muted" style="margin-bottom:6px"></div>
+      <div id="heatBox"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h3>Leistungsprognose <span class="muted" style="font-weight:400">· aktuelle Form</span></h3>
+        <div id="predBox"></div>
+      </div>
+      <div class="panel">
+        <h3>Bestleistungen</h3>
+        <div id="bestsBox" class="bests"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Rad-Analyse 🚴</h3>
+        <div class="controls">
+          <label class="chk">FTP <input id="ftpInput" type="number" style="width:80px" /> W</label>
+          <button id="ftpSave" class="ghost">Setzen</button>
+          <button id="ftpReset" class="ghost">Garmin</button>
+        </div>
+      </div>
+      <div id="bikeStats" class="cards" style="margin-bottom:14px"></div>
+      <div id="bikeZones"></div>
+      <div class="grid2" style="margin-top:14px">
+        <div><div class="muted" style="font-size:12px;margin-bottom:4px">Ø Geschwindigkeit / Woche (km/h)</div><canvas id="bikeSpeedChart" height="150"></canvas></div>
+        <div><div class="muted" style="font-size:12px;margin-bottom:4px">Ø Normalized Power / Woche (W)</div><canvas id="bikePowerChart" height="150"></canvas></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- KARTE -->
+  <section id="karte" class="tab">
+    <div class="panel">
+      <div class="panel-head">
+        <h3>Streckenkarte</h3>
+        <div class="controls">
+          <div class="seg" id="mapSport">
+            <button data-s="all" class="active">Alle</button>
+            <button data-s="run">Laufen</button>
+            <button data-s="bike">Rad</button>
+            <button data-s="hike">Wandern</button>
+            <button data-s="multi">Multi</button>
+          </div>
+          <select id="mapHorizon">
+            <option value="0">Gesamter Zeitraum</option>
+            <option value="12">Letzte 12 Wochen</option>
+            <option value="26">Letzte 26 Wochen</option>
+            <option value="52">Letzte 52 Wochen</option>
+          </select>
+          <button id="loadRoutesBtn" class="ghost">Routen laden</button>
+        </div>
+      </div>
+      <div id="mapMsg" class="muted" style="margin-bottom:8px"></div>
+      <div id="map"></div>
+    </div>
+  </section>
+
+  <!-- EVENTS -->
+  <section id="events" class="tab">
+    <div class="panel">
+      <h3>Meine ideale Woche <span class="muted" style="font-weight:400">· gilt, solange kein Event ansteht</span></h3>
+      <div id="weekCfgEditor" class="cfg-grid"></div>
+      <button id="saveWeekCfg" style="margin-top:10px">Speichern</button>
+      <span id="weekCfgMsg" class="msg" style="margin-left:10px"></span>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h3>Neues Event</h3>
+        <form id="eventForm" class="form">
+          <label>Name<input name="name" required placeholder="z.B. Berlin Halbmarathon" /></label>
+          <label>Datum<input name="date" type="date" required /></label>
+          <label>Typ<select name="sport" id="eventSport">
+            <option value="run">Laufen</option><option value="bike">Rad</option><option value="tri">Triathlon</option>
+          </select></label>
+          <label id="runPresetWrap">Distanz<select id="runPreset">
+            <option value="5">5 km</option>
+            <option value="10" selected>10 km</option>
+            <option value="21.0975">Halbmarathon</option>
+            <option value="42.195">Marathon</option>
+            <option value="custom">Andere…</option>
+          </select></label>
+          <label id="triPresetWrap" class="hidden">Distanz-Preset<select id="triPreset">
+            <option value="5">Sprint (0.75 / 20 / 5 km)</option>
+            <option value="10" selected>Olympisch (1.5 / 40 / 10 km)</option>
+            <option value="21.0975">Mitteldistanz (1.9 / 90 / 21.1 km)</option>
+            <option value="42.195">Langdistanz (3.8 / 180 / 42.2 km)</option>
+          </select></label>
+          <label id="distWrap" class="hidden">Distanz Zieldisziplin (km)<input name="target_distance_km" type="number" step="any" placeholder="21.1" /></label>
+          <label>Zielzeit (optional, hh:mm:ss)<input name="goal_time" placeholder="1:45:00" /></label>
+          <div class="cfg-sub">Ideale Trainingswoche für dieses Event:</div>
+          <div id="eventCfgEditor" class="cfg-grid"></div>
+          <button type="submit">Event anlegen &amp; Plan erstellen</button>
+        </form>
+      </div>
+      <div class="panel">
+        <h3>Deine Events</h3>
+        <div id="eventList" class="event-list"></div>
+      </div>
+    </div>
+    <div id="planView" class="panel hidden"></div>
+  </section>
+
+  <!-- SETUP -->
+  <section id="setup" class="tab">
+    <div class="grid2">
+      <div class="panel">
+        <h3>Mit Garmin verbinden</h3>
+        <p class="muted">Dein Passwort wird nur einmal zum Login verwendet und <b>nicht gespeichert</b> – nur ein Sitzungs-Token liegt lokal in <code>data/.garmin_token</code>.</p>
+        <form id="loginForm" class="form">
+          <label>Garmin E-Mail<input name="email" type="email" required /></label>
+          <label>Passwort<input name="password" type="password" required /></label>
+          <button type="submit">Verbinden</button>
+        </form>
+        <div id="mfaBox" class="hidden">
+          <label>2FA-Code<input id="mfaCode" placeholder="123456" /></label>
+          <button id="mfaSubmit">Code bestätigen</button>
+        </div>
+        <div id="loginMsg" class="msg"></div>
+        <hr/>
+        <h4>Daten synchronisieren</h4>
+        <button id="syncNewBtn">🔄 Neue Aktivitäten laden</button>
+        <p class="muted" style="margin:4px 0 10px">Holt nur, was seit dem letzten Sync dazukam – schnell.</p>
+        <details>
+          <summary style="cursor:pointer;color:var(--muted)">Größeren Zeitraum neu laden</summary>
+          <label style="margin-top:8px">Zeitraum
+            <select id="syncDays">
+              <option value="90">Letzte 90 Tage</option>
+              <option value="180">Letzte 180 Tage</option>
+              <option value="365" selected>Letztes Jahr</option>
+              <option value="730">Letzte 2 Jahre</option>
+              <option value="0">Alles (komplette Historie)</option>
+            </select>
+          </label>
+          <button id="syncBtn" class="ghost">Zeitraum synchronisieren</button>
+        </details>
+        <button id="logoutBtn" class="ghost">Abmelden</button>
+        <div id="syncMsg" class="msg"></div>
+      </div>
+      <div class="panel">
+        <h3>Alternativ: Datei-Import (ohne Login)</h3>
+        <p class="muted">Falls der Login blockiert wird: In Garmin Connect die Aktivitätsliste als <b>CSV</b> exportieren und den Ordnerpfad angeben.</p>
+        <label>Ordnerpfad<input id="importFolder" placeholder="C:\Users\...\Downloads\garmin-export" /></label>
+        <button id="importBtn">Ordner importieren</button>
+        <div id="importMsg" class="msg"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="detailModal" class="modal hidden">
+  <div class="modal-card">
+    <button class="modal-close" id="modalClose">✕</button>
+    <div id="detailContent"></div>
+  </div>
+</div>
+
+<div id="dayModal" class="modal hidden">
+  <div class="modal-card" style="max-width:440px">
+    <button class="modal-close" id="dayModalClose">✕</button>
+    <div id="dayModalContent"></div>
+  </div>
+</div>
+
+<footer>Lokal auf deinem Rechner · Daten in <code>data/trainer.db</code></footer>
+<script src="/static/app.js?v=27"></script>
+</body>
+</html>

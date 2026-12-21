@@ -1,0 +1,463 @@
+"""FastAPI application: local web UI + JSON API for the Garmin event trainer."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import analytics, db, garmin_sync, planner, suggestions
+
+BASE = Path(__file__).resolve().parent.parent
+app = FastAPI(title="Garmin Event Trainer")
+
+db.init_db()
+
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(str(BASE / "templates" / "index.html"))
+
+
+# ---------- models ----------
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class MfaIn(BaseModel):
+    code: str
+
+
+class SyncIn(BaseModel):
+    days: int = 365
+    since_last: bool = False
+
+
+class ImportIn(BaseModel):
+    folder: str
+
+
+class EventIn(BaseModel):
+    name: str
+    date: str                      # YYYY-MM-DD
+    sport: str                     # run | bike | tri
+    target_distance_km: float
+    goal_time_s: float | None = None
+    notes: str | None = None
+    config: dict[str, Any] | None = None   # {sessions:{...}, quality, long, weekly_hours}
+
+
+# ---------- status / auth ----------
+
+@app.get("/api/status")
+def status() -> dict[str, Any]:
+    return {
+        "logged_in": garmin_sync.has_token(),
+        "activity_count": db.activity_count(),
+        "last_sync": db.get_setting("last_sync"),
+        "last_sync_count": db.get_setting("last_sync_count"),
+    }
+
+
+@app.post("/api/login")
+def login(body: LoginIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.login(body.email, body.password)
+    except garmin_sync.MFARequired:
+        return {"status": "needs_mfa"}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Login fehlgeschlagen: {e}")
+
+
+@app.post("/api/mfa")
+def mfa(body: MfaIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.resume_mfa(body.code)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"MFA fehlgeschlagen: {e}")
+
+
+@app.post("/api/logout")
+def logout() -> dict[str, Any]:
+    garmin_sync.logout()
+    return {"status": "ok"}
+
+
+# ---------- sync ----------
+
+@app.post("/api/sync")
+def sync(body: SyncIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.sync(days=body.days, since_last=body.since_last)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/import")
+def import_files(body: ImportIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.import_fit_dir(body.folder)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------- analytics ----------
+
+@app.get("/api/summary")
+def summary(sport: str = "all", weeks: int = 12) -> dict[str, Any]:
+    return analytics.summary(sport, weeks)
+
+
+@app.get("/api/weekly")
+def weekly(sport: str = "all", weeks: int = 12, metric: str = "km") -> dict[str, Any]:
+    return analytics.weekly_volume(sport, weeks, metric)
+
+
+@app.get("/api/acwr")
+def acwr(sport: str = "all") -> dict[str, Any]:
+    return analytics.acwr(sport)
+
+
+@app.get("/api/week-detail")
+def week_detail(start: str) -> dict[str, Any]:
+    return analytics.week_detail(start)
+
+
+@app.get("/api/activities")
+def activities(sport: str = "all", limit: int = 50) -> list[dict[str, Any]]:
+    out = []
+    for a in db.get_activities(sport if sport != "all" else None)[:limit]:
+        raw = json.loads(a.pop("raw") or "{}") if a.get("raw") else {}
+        a["type_key"] = (raw.get("activityType") or {}).get("typeKey")   # e.g. yoga, hiit
+        out.append(a)
+    return out
+
+
+@app.get("/api/activity/{activity_id}")
+def activity(activity_id: int) -> dict[str, Any]:
+    return analytics.activity_detail(activity_id)
+
+
+@app.get("/api/activity/{activity_id}/series")
+def activity_series(activity_id: int) -> dict[str, Any]:
+    try:
+        return garmin_sync.get_series(activity_id)
+    except Exception as e:  # noqa: BLE001
+        return {"available": False, "reason": str(e)}
+
+
+@app.get("/api/activity/{activity_id}/legs")
+def activity_legs(activity_id: int) -> dict[str, Any]:
+    """Per-discipline breakdown of a multisport (triathlon) activity (cached)."""
+    cached = db.get_setting(f"legs_{activity_id}")
+    if cached:
+        return {"legs": cached}
+    try:
+        raw = garmin_sync.multisport_legs(activity_id)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+    label = {"swim": "Schwimmen", "bike": "Rad", "run": "Laufen"}
+    out = []
+    for leg in raw:
+        km = (leg.get("distance_m") or 0) / 1000.0
+        dur = leg.get("duration_s") or 0
+        sp = leg.get("sport")
+        pace = None
+        if sp not in ("swim", "bike", "run") or leg.get("type") == "transition_v2":
+            out.append({"label": "Wechsel", "sport": "other", "distance_km": None,
+                        "duration_s": round(dur), "pace": None, "avg_hr": None})
+            continue
+        if sp == "run" and km:
+            pace = analytics._fmt_pace(dur / km) + " /km"
+        elif sp == "bike" and dur:
+            pace = f"{km / (dur / 3600):.1f} km/h"
+        elif sp == "swim" and leg.get("distance_m"):
+            per100 = dur / (leg["distance_m"] / 100)
+            m, s = divmod(round(per100), 60)
+            pace = f"{m}:{s:02d} /100m"
+        out.append({"label": label.get(sp, sp), "sport": sp, "distance_km": round(km, 2),
+                    "duration_s": round(dur), "pace": pace,
+                    "avg_hr": round(leg["avg_hr"]) if leg.get("avg_hr") else None})
+    if out:
+        db.set_setting(f"legs_{activity_id}", out)
+    return {"legs": out}
+
+
+@app.get("/api/predictions")
+def predictions(sport: str = "run") -> dict[str, Any]:
+    out = analytics.predictions(sport)
+    if sport == "run":
+        out["triathlon"] = analytics.tri_finisher()
+    return out
+
+
+@app.get("/api/bests")
+def bests(sport: str = "run") -> list[dict[str, Any]]:
+    return analytics.personal_bests(sport)
+
+
+@app.get("/api/bike")
+def bike() -> dict[str, Any]:
+    return analytics.bike_analysis()
+
+
+class FtpIn(BaseModel):
+    value: int | None = None   # null clears the override (back to Garmin/estimate)
+
+
+@app.post("/api/ftp")
+def set_ftp(body: FtpIn) -> dict[str, Any]:
+    db.set_setting("ftp_override", body.value)
+    return {"ftp": analytics.estimate_ftp()}
+
+
+@app.get("/api/form")
+def form() -> dict[str, Any]:
+    return analytics.form_curve()
+
+
+@app.get("/api/zone/{zone}/activities")
+def zone_activities(zone: int) -> list[dict[str, Any]]:
+    return analytics.activities_in_zone(zone)
+
+
+@app.get("/api/insights")
+def insights() -> dict[str, Any]:
+    return {"efficiency": analytics.efficiency_trend(),
+            "zones": analytics.zone_distribution(),
+            "heat": analytics.heat_impact()}
+
+
+@app.get("/api/suggestion")
+def suggestion() -> dict[str, Any]:
+    return suggestions.build()
+
+
+class OverrideIn(BaseModel):
+    date: str
+    sport: str = "run"
+    kind: str = "easy"
+    title: str
+    intensity: str = "leicht"
+    scale: float = 1.0
+    target_min: float | None = None   # if set, scale is derived to hit ~target_min
+
+
+@app.post("/api/plan/override")
+def set_override(body: OverrideIn) -> dict[str, Any]:
+    scale = body.scale
+    if body.target_min:
+        scale = suggestions.scale_for_target(body.sport, body.kind, body.title, body.target_min)
+    db.set_override(body.date, body.sport, body.kind, body.title, body.intensity, scale)
+    return suggestions.build()
+
+
+@app.delete("/api/plan/override/{date}")
+def clear_override(date: str) -> dict[str, Any]:
+    db.del_override(date)
+    return suggestions.build()
+
+
+class RebalanceIn(BaseModel):
+    week_monday: str | None = None
+    anchor_date: str | None = None
+
+
+@app.post("/api/plan/rebalance")
+def rebalance(body: RebalanceIn) -> dict[str, Any]:
+    return suggestions.rebalance_week(body.week_monday, body.anchor_date)
+
+
+class WorkoutPushIn(BaseModel):
+    date: str
+
+
+@app.post("/api/workout/push")
+def workout_push(body: WorkoutPushIn) -> dict[str, Any]:
+    data = suggestions.build()
+    day = next((d for d in (data.get("week", []) + data.get("next_week", []))
+                if d.get("date") == body.date), None)
+    if not day:
+        raise HTTPException(status_code=404, detail="Tag nicht im aktuellen Plan.")
+    if not garmin_sync.pushable(day):
+        raise HTTPException(status_code=400, detail="Nur einfache Lauf-/Rad-Einheiten können gesendet werden (kein Brick/Ruhetag).")
+    try:
+        return garmin_sync.push_workout(day, body.date, suggestions._run_paces(suggestions._goal()), analytics.estimate_ftp())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class WeekPushIn(BaseModel):
+    week_monday: str
+
+
+@app.post("/api/workout/push-week")
+def workout_push_week(body: WeekPushIn) -> dict[str, Any]:
+    """Send all remaining run/bike sessions of a week to the Garmin calendar."""
+    import datetime as dt
+    data = suggestions.build()
+    week = next((w for w in (data.get("week"), data.get("next_week"))
+                 if w and w[0].get("date") == body.week_monday), None)
+    if not week:
+        raise HTTPException(status_code=404, detail="Woche nicht im aktuellen Plan.")
+    today = dt.date.today().isoformat()
+    days = [d for d in week if d["date"] >= today and not d.get("done")]
+    try:
+        return garmin_sync.push_week(days, suggestions._run_paces(suggestions._goal()), analytics.estimate_ftp())
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+class ResetWeekIn(BaseModel):
+    week_monday: str
+
+
+@app.post("/api/plan/reset-week")
+def reset_week(body: ResetWeekIn) -> dict[str, Any]:
+    """Drop all manual overrides for a week → back to the auto-plan."""
+    import datetime as dt
+    monday = dt.date.fromisoformat(body.week_monday)
+    for i in range(7):
+        db.del_override((monday + dt.timedelta(days=i)).isoformat())
+    return suggestions.build()
+
+
+# ---------- routes / heatmap ----------
+
+class RouteSyncIn(BaseModel):
+    sport: str = "all"
+    days: int = 730
+    limit: int = 150
+
+
+@app.get("/api/routes")
+def routes(sport: str = "all", weeks: int = 0) -> dict[str, Any]:
+    import datetime as _dt
+    since = None
+    if weeks and weeks > 0:
+        since = (_dt.date.today() - _dt.timedelta(weeks=weeks)).isoformat()
+    rts = db.get_routes(sport if sport != "all" else None, since=since)
+    meta = {a["id"]: a for a in db.get_activities(None)}
+    out = []
+    for r in rts:
+        a = meta.get(r["activity_id"], {})
+        out.append({"sport": r["sport"], "date": (r["start_time"] or "")[:10],
+                    "points": r["points"], "id": r["activity_id"],
+                    "name": a.get("name"),
+                    "km": round((a.get("distance_m") or 0) / 1000.0, 1),
+                    "duration_s": a.get("duration_s")})
+    return {"count": len(out), "total": db.route_count(), "routes": out}
+
+
+@app.get("/api/routes/status")
+def routes_status() -> dict[str, Any]:
+    have = db.route_count()
+    pending = len(garmin_sync._route_candidates("all", 0)) if garmin_sync.has_token() else 0
+    return {"total_routes": have, "pending": pending}
+
+
+@app.post("/api/routes/sync")
+def routes_sync(body: RouteSyncIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.sync_routes(body.sport, body.days, body.limit)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/weather/sync")
+def weather_sync(body: RouteSyncIn) -> dict[str, Any]:
+    try:
+        return garmin_sync.sync_weather(body.sport, body.days, body.limit)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------- events + plan ----------
+
+@app.get("/api/events")
+def events() -> list[dict[str, Any]]:
+    return db.get_events()
+
+
+@app.post("/api/events")
+def create_event(body: EventIn) -> dict[str, Any]:
+    import datetime as dt
+    eid = db.add_event(body.name, body.date, body.sport,
+                       body.target_distance_km, body.goal_time_s, body.notes, body.config)
+    db.clear_overrides_since(dt.date.today().isoformat())   # fresh plan, no stale edits
+    return {"id": eid}
+
+
+DEFAULT_WEEK_CONFIG = {"sessions": {"run": 2, "bike": 2, "swim": 1, "strength": 1},
+                       "quality": 1, "long": 1, "weekly_hours": 8}
+
+
+@app.get("/api/week-config")
+def get_week_config() -> dict[str, Any]:
+    return db.get_setting("week_config") or DEFAULT_WEEK_CONFIG
+
+
+@app.post("/api/week-config")
+def set_week_config(body: dict[str, Any]) -> dict[str, Any]:
+    db.set_setting("week_config", body)
+    return {"status": "ok"}
+
+
+@app.put("/api/events/{event_id}/config")
+def update_event_config(event_id: int, body: dict[str, Any]) -> dict[str, Any]:
+    """Edit an existing event's weekly setup. The plan anchor (start date + start
+    volume) is kept so phases / recovery weeks don't move; stale automatic
+    reshuffles are dropped (your own day edits stay)."""
+    import datetime as dt
+    ev = db.get_event(event_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event nicht gefunden")
+    old = ev.get("config") or {}
+    new = {**body, **{k: old[k] for k in ("plan_start", "start_km") if k in old}}
+    db.set_event_config(event_id, new)
+    db.clear_auto_overrides_since(dt.date.today().isoformat())
+    return {"status": "ok", "config": new}
+
+
+@app.delete("/api/events/{event_id}")
+def remove_event(event_id: int) -> dict[str, Any]:
+    import datetime as dt
+    db.delete_event(event_id)
+    db.clear_overrides_since(dt.date.today().isoformat())   # goal gone → drop its edits
+    return {"status": "ok"}
+
+
+@app.get("/api/plan/{event_id}")
+def plan(event_id: int) -> JSONResponse:
+    ev = db.get_event(event_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event nicht gefunden")
+    result = planner.generate_plan(
+        sport=ev["sport"],
+        event_date=ev["date"],
+        target_km=ev["target_distance_km"],
+        goal_time_s=ev["goal_time_s"],
+    )
+    result["event"] = ev
+    return JSONResponse(result)
+
+
+@app.get("/api/plan-overview/{event_id}")
+def plan_overview(event_id: int) -> JSONResponse:
+    return JSONResponse(suggestions.plan_overview(event_id))
+
+
+@app.get("/api/plan/{event_id}/thisweek")
+def plan_thisweek(event_id: int) -> JSONResponse:
+    ev = db.get_event(event_id)
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event nicht gefunden")
+    return JSONResponse(suggestions.event_week_fill(event_id))
