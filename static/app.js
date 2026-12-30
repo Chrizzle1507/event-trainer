@@ -161,39 +161,56 @@ function renderSuggest(s) {
   return api("/api/home").then(renderGauges).catch(() => {});
 }
 // one ring per sport, like the rings on a watch: full circle = everything planned for the week is done
+const ringLabel = r => T`${r.label || SPORT_NAME[r.sport]} ${r.pct} percent`;
 function ringsSvg(rings) {
   const W = rings.length > 3 ? 14 : 18, body = rings.map((r, i) => {
     const R = 92 - i * (W + 3), len = 2 * Math.PI * R, part = Math.min(1, r.pct / 100);
-    return `<g class="s-${r.sport}"><circle class="ring-bg" cx="110" cy="110" r="${R}" stroke-width="${W}"/>
+    return `<g class="${r.cls || `s-${r.sport}`}"><circle class="ring-bg" cx="110" cy="110" r="${R}" stroke-width="${W}"/>
       ${part ? `<circle class="ring" cx="110" cy="110" r="${R}" stroke-width="${W}" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}" style="--len:${(len * part).toFixed(1)}"/>` : ""}
-      <svg class="ring-ic${part ? " on" : ""}" x="${110 - W * .36}" y="${110 - R - W * .36}" width="${W * .72}" height="${W * .72}" viewBox="0 0 24 24"><use href="#i-${r.sport}"/></svg></g>`; }).join("");
-  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${rings.map(r => T`${SPORT_NAME[r.sport]} ${r.pct} percent`).join(", ")}">${body}</svg>`;
+      <svg class="ring-ic${part ? " on" : ""}" x="${110 - W * .36}" y="${110 - R - W * .36}" width="${W * .72}" height="${W * .72}" viewBox="0 0 24 24"><use href="#i-${r.icon || r.sport}"/></svg></g>`; }).join("");
+  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${esc(rings.map(ringLabel).join(", "))}">${body}</svg>`;
 }
-// open arc with a colour run and a dot, no scale
-function arcSvg(value, min, max, text) {
+// open arc with a colour run and a dot, no scale. Each gauge: lowest value, highest value, colours from left to right
+const ARCS = {
+  ratio: { min: .4, max: 1.8, stops: [[0, "--g-build"], [.22, "--g-even"], [.36, "--g-fresh"], [.58, "--g-fresh"], [.7, "--g-even"], [.8, "--g-build"], [1, "--g-tired"]] },
+  mono: { min: 30, max: 80, stops: [[0, "--g-fresh"], [.5, "--g-fresh"], [.62, "--g-even"], [.74, "--g-build"], [1, "--g-tired"]] },
+};
+function arcSvg(id, value, text, name) {
+  const { min, max, stops } = ARCS[id];
   const a = -130 + 260 * (Math.max(min, Math.min(max, value)) - min) / (max - min), pt = d => { const t = (d - 90) * Math.PI / 180; return `${(110 + 88 * Math.cos(t)).toFixed(1)} ${(110 + 88 * Math.sin(t)).toFixed(1)}`; };
   // short pieces, each a bit further along the colours: an SVG gradient cannot follow a curve
-  const stops = [[0, "--g-tired"], [.32, "--g-build"], [.58, "--g-even"], [.8, "--g-fresh"], [1, "--g-fresh"]], N = 52;
+  const N = 52;
   const color = t => { const k = Math.max(1, stops.findIndex(s => t <= s[0])), [a0, c0] = stops[k - 1], [a1, c1] = stops[k]; return `color-mix(in oklab, var(${c1}) ${Math.round((t - a0) / (a1 - a0) * 100)}%, var(${c0}))`; };
   const parts = Array.from({ length: N }, (_, i) => `<path class="arc${i === 0 || i === N - 1 ? " end" : ""}" style="stroke:${color(i / (N - 1))}" d="M${pt(-130 + 260 * i / N)}A88 88 0 0 1 ${pt(-130 + 260 * (i + 1) / N + (i < N - 1 ? .6 : 0))}"/>`);
-  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="Form ${text}">${parts[0] + parts[N - 1] + parts.slice(1, -1).join("")}
+  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${name} ${text}">${parts[0] + parts[N - 1] + parts.slice(1, -1).join("")}
     <g class="arc-dot" style="--a:${a.toFixed(1)}deg"><circle cx="110" cy="22" r="13"/></g><text x="110" y="112">${text}</text></svg>`;
 }
 const SPORT_NAME = { run: T`Running`, bike: T`Cycling`, swim: T`Swimming`, strength: T`Strength` };
 const FORM_WORD = { fresh: T`Fresh`, balanced: T`Balanced`, building: T`Building up`, overload: T`Very tired` };
-const FORM_SUB = { fresh: T`Well recovered, ready to race`, balanced: T`Training and recovery match`, building: T`Normal in hard weeks`, overload: T`Plan some recovery soon` };
+const gaugeCard = (title, body, big, sub, cls = "") => `<div class="panel gauge-card ${cls}"><h3>${title}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div></div>`;
+// form as one plain line over six weeks: dashed = fitness and fatigue are level, dot = today
+const FORM_DOT = { fresh: "--g-fresh", balanced: "--g-even", building: "--g-build", overload: "--g-tired" };
+function formLine(f) {
+  const W = 300, H = 170, P = 14, v = f.line, lo = Math.min(-30, ...v), hi = Math.max(15, ...v);
+  const x = i => P + i * (W - 2 * P) / Math.max(1, v.length - 1), y = n => P + (hi - n) * (H - 2 * P) / (hi - lo), at = i => `${x(i).toFixed(1)} ${y(v[i]).toFixed(1)}`;
+  const mid = i => `${((x(i) + x(i + 1)) / 2).toFixed(1)} ${((y(v[i]) + y(v[i + 1])) / 2).toFixed(1)}`, end = v.length - 1;
+  return `<div class="form-box"><svg class="form-line" viewBox="0 0 ${W} ${H}" role="img" aria-label="${T`Form over the last 6 weeks, today ${signed(f.value)}`}"><path class="zero" d="M${P} ${y(0).toFixed(1)}H${W - P}"/>
+    <path class="run" d="M${at(0)}${v.slice(1, -1).map((_, i) => `Q${at(i + 1)} ${mid(i + 1)}`).join("")}L${at(end)}"/><circle cx="${x(end)}" cy="${y(v[end]).toFixed(1)}" r="9" style="fill:var(${FORM_DOT[f.state]})"/></svg>
+    <div class="form-ax"><span>${T`6 weeks ago`}</span><span>${T`today`}</span></div></div>`;
+}
+const formCard = f => gaugeCard("Form", formLine(f), FORM_WORD[f.state], f.week_ago == null ? signed(f.value) : T`${signed(f.value)}, a week ago ${signed(f.week_ago)}`, "form-card");
 let gaugesKey = "";
 function renderGauges(h) {
   const key = JSON.stringify(h);
   if (key === gaugesKey) return;                      // same numbers: do not swing the needles again
   gaugesKey = key;
-  const w = h.week, f = h.form, trained = h.days.filter(d => d.level).length;
-  const card = (title, body, big, sub) => `<div class="panel gauge-card"><h3>${title}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div></div>`;
-  $("#gauges").innerHTML = card(T`Volume this week`, ringsSvg(w.rings), `${w.pct} %`, T`${num(w.done_h)} of ${num(w.total_h)} h`)
-    + (f ? card("Form", arcSvg(f.value, -40, 30, signed(f.value)), FORM_WORD[f.state], FORM_SUB[f.state]) : "")
+  const w = h.week, f = h.form, trained = h.days.filter(d => d.level).length, names = [T`Rest`, T`Easy`, T`Moderate`, T`Hard`];
+  $("#gauges").innerHTML = gaugeCard(T`Volume this week`, ringsSvg(w.rings), `${w.pct} %`, T`${num(w.done_h)} of ${num(w.total_h)} h`)
+    + (f ? formCard(f) : "")
     + `<div class="panel gauge-card cal-card"><h3>${T`Last 12 weeks`}</h3><div class="cal" role="img" aria-label="${T`${trained} training days in the last 12 weeks`}">
-        ${[T`Mon`, "", T`Wed`, "", T`Fri`, "", T`Sun`].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${d.min ? `${d.min} min` : T`Rest`}"></i>`).join("")}</div>
-        <div class="g-value"><b>${trained}</b><span class="muted">${T`training days`}</span></div></div>`;
+        ${[T`Mon`, "", T`Wed`, "", T`Fri`, "", T`Sun`].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${names[d.level]}${d.min ? `, ${d.min} min` : ""}"></i>`).join("")}</div>
+        <div class="g-value"><b>${trained}</b><span class="muted">${T`training days`}</span></div>
+        <div class="cal-key">${[1, 2, 3].map(l => `<span><i class="l${l}"></i>${names[l]} <b>${h.days.filter(d => d.level === l).length}</b></span>`).join("")}</div></div>`;
 }
 function renderToday(s) {
   const t = s.today, g = s.goal, rest = t.kind === "rest", det = t.detail || {};
@@ -486,7 +503,7 @@ function renderOverview(o) {
       <span class="ov-h ${c.dir}"><i role="img" aria-label="${DIR[c.dir]}">${ic("arrow")}</i>${c.head}</span><span class="ov-t">${c.text}</span></button>`).join("")
     || `<div class="panel"><p class="muted">${T`Not enough data yet. After a few weeks of training you will see here what is getting better and what is getting worse.`}</p></div>`;
   $("#ovFocus").innerHTML = o.focus ? `<div class="panel ov-focus"><h3>${T`What to look out for`}</h3><p>${o.focus}</p></div>` : "";
-  $("#ovFigures").innerHTML = o.figures.map(f => stat(f.k, f.v, f.s)).join("");
+  $("#ovFigures").innerHTML = o.figures.map(f => f.id === "form" ? formCard(f) : gaugeCard(f.k, arcSvg(f.id, f.x, f.v, f.k), f.word, f.s, f.id)).join("");
   $("#ovFigures").classList.toggle("hidden", !o.figures.length);
 }
 segInit("#anaView", "v", v => { anaView = v; $(`#anaView [data-v=${v}]`).scrollIntoView({ block: "nearest", inline: "center" }); loadAnalyse(); });
@@ -660,9 +677,10 @@ function renderRoad(r) {
   $("#roadPanel").classList.toggle("hidden", !r.available);
   if (!r.available) return;
   $("#roadTitle").textContent = T`Your road to ${r.name}`;
-  const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
-  $("#roadStats").innerHTML = st(T`Kilometres per week`, `${r.avg} km`, T`Average of the last 4 weeks`) + st(T`Longest run`, `${r.longest} km`, T`in the last 6 weeks`)
-    + (r.peak_km ? st(T`Biggest week in the plan`, `${r.peak_km} km`, T`this is how far it still builds`) + st(T`Longest run in the plan`, `${r.peak_long} km`, T`before the race`) : "");
+  // two rings: how much of the biggest week and of the longest run in the plan is already there
+  const goals = [{ cls: "r-week", icon: "run", label: T`Kilometres per week`, now: r.avg, goal: r.peak_km, sub: T`Your average over 4 weeks, compared with the biggest week in the plan` },
+    { cls: "r-long", icon: "map", label: T`Longest run`, now: r.longest, goal: r.peak_long, sub: T`In the last 6 weeks, compared with the longest run in the plan` }].map(x => ({ ...x, pct: x.goal ? Math.round(100 * x.now / x.goal) : 0 }));
+  $("#roadStats").innerHTML = (r.peak_km ? ringsSvg(goals) : "") + goals.map(x => `<div class="${x.cls}"><span class="muted"><i></i>${x.label}</span><b>${x.goal ? T`${x.now} <small>of ${x.goal} km</small>` : `${x.now} km`}</b>${x.goal ? `<span class="muted">${x.sub}</span>` : ""}</div>`).join("");
   const run = SPORT_COLOR.run, w = r.weeks, gap = css("--panel");
   const ds = (label, data, color) => ({ label, data, backgroundColor: color, stack: "w", borderColor: gap, borderWidth: { top: 2 }, borderRadius: 4, maxBarThickness: 34 });
   const sc = lineScales(10); sc.x.stacked = sc.y.stacked = true; sc.y.beginAtZero = true;

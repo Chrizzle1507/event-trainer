@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import math
 import re
 import statistics as st
 from typing import Any
@@ -245,14 +244,21 @@ def road(plan: dict[str, Any] | None) -> dict[str, Any]:
             "peak_long": max((w["plan_long"] for w in ahead), default=None)}
 
 
+def form_now(form: dict[str, Any]) -> dict[str, Any]:
+    """Form today, a week ago and as a line over the last six weeks."""
+    line = [round(x) for x in form["tsb"][-42:]]
+    return {"value": round(form["form"]), "state": form["state"], "line": line, "week_ago": line[-8] if len(line) > 7 else None}
+
+
 def load_figures(form: dict[str, Any]) -> list[dict[str, Any]]:
     """Workload ratio and monotony with the limits Runalyze publishes."""
     out = []
     if form["fitness"] > 5:
         r = form["fatigue"] / form["fitness"]
-        out.append({"k": tr("Workload ratio"), "v": num(round(r, 2), 2),
-                    "s": tr("little stimulus, below 0.8") if r < .8 else tr("good range, 0.8 to 1.3") if r <= 1.3
-                    else tr("high, above 1.3") if r <= 1.5 else tr("very high, above 1.5")})
+        out.append({"id": "ratio", "k": tr("Workload ratio"), "x": round(r, 2), "v": num(round(r, 2), 2),
+                    "word": tr("Little stimulus") if r < .8 else tr("Good range") if r <= 1.3
+                    else tr("High") if r <= 1.5 else tr("Very high"),
+                    "s": tr("Fatigue {a}, fitness {b}. 0.8 to 1.3 is good.", a=num(form["fatigue"], 0), b=num(form["fitness"], 0))})
     today = dt.date.today()
     day: dict[str, float] = {}
     for a in db.get_activities(None, since=(today - dt.timedelta(days=8)).isoformat()):
@@ -262,9 +268,9 @@ def load_figures(form: dict[str, Any]) -> list[dict[str, Any]]:
     loads = [day.get((end - dt.timedelta(days=i)).isoformat(), 0.0) for i in range(7)]
     if m := st.mean(loads):
         mono = m / (st.pstdev(loads) + m)
-        out.append({"k": tr("Monotony"), "v": f"{round(mono * 100)} %",
-                    "s": tr("varied, below 60 %") if mono < .6 else tr("rather monotonous, above 60 %") if mono <= .67
-                    else tr("too monotonous, above 67 %")})
+        out.append({"id": "mono", "k": tr("Monotony"), "x": round(mono * 100), "v": f"{round(mono * 100)} %",
+                    "word": tr("Varied") if mono < .6 else tr("Rather monotonous") if mono <= .67 else tr("Too monotonous"),
+                    "s": tr("How alike the last 7 days were. Below 60 % is good.")})
     return out
 
 
@@ -301,8 +307,7 @@ def overview(plan: dict[str, Any] | None = None) -> dict[str, Any]:
         now, old = form["fitness"], form["ctl"][-29]
         cards.append({"view": "load", "title": "Fitness", "dir": trend(now - old, 3), "head": num(now, 0),
                       "text": tr("Your training load over 42 days, all sports. Four weeks ago it was {a}.", a=num(old, 0))})
-        figures = [{"k": tr("Fatigue"), "v": num(form["fatigue"], 0), "s": tr("Training load over 7 days")},
-                   {"k": "Form", "v": num(form["form"], 0), "s": form["message"]}] + load_figures(form)
+        figures = [{"id": "form", **form_now(form)}] + load_figures(form)
     p = power_curve()
     if p["available"]:
         i = 3 if p["now"][3] and p["before"][3] else 2
@@ -333,6 +338,28 @@ def _minutes(text: str) -> float:
     return sum(nums) / len(nums) * (60 if re.search(r"\bh\b", text) else 1) if nums else 0
 
 
+HARD = {"LACTATE_THRESHOLD", "VO2MAX", "ANAEROBIC_CAPACITY", "SPEED"}
+
+
+def hardness(a: dict[str, Any], hr_max: float) -> int:
+    """1 easy, 2 moderate, 3 hard. Taken from the main effect Garmin gives a session, because that does not
+    depend on the heart rate zones, which are often set wrong. Long runs count as moderate, as in the plan."""
+    raw = _raw(a)
+    label = raw.get("trainingEffectLabel")
+    minutes = (a.get("duration_s") or 0) / 60
+    if a["sport"] == "strength":
+        return 2 if label in HARD else 1
+    if label in HARD:
+        return 3
+    if label == "TEMPO":                     # intervals often get this label too, their load per minute gives them away
+        return 3 if minutes and (a.get("training_load") or 0) / minutes >= 3 else 2
+    long_run = a["sport"] == "run" and minutes >= 80
+    if label and label != "UNKNOWN":
+        return 2 if long_run or (raw.get("aerobicTrainingEffect") or 0) >= 3.8 else 1
+    share = (a.get("avg_hr") or 0) / hr_max if hr_max and a["sport"] in ("run", "bike", "swim") else 0      # imported files
+    return 3 if share >= .87 else 2 if share >= .8 or long_run else 1
+
+
 def home(plan: dict[str, Any]) -> dict[str, Any]:
     """Small pictures for the start page: how full the week is, the form and the last 12 weeks."""
     today = dt.date.today()
@@ -351,17 +378,17 @@ def home(plan: dict[str, Any]) -> dict[str, Any]:
     order = ["run", "bike", "swim", "strength"]
     rings = [{"sport": sp, "pct": round(100 * done.get(sp, 0) / (done.get(sp, 0) + todo.get(sp, 0)))}
              for sp in order if done.get(sp, 0) + todo.get(sp, 0) > 0]
-    load: dict[str, float] = {}
+    hard: dict[str, int] = {}
     mins: dict[str, float] = {}
+    hr_max = max((a["max_hr"] for a in acts if a.get("max_hr")), default=0)
     for a in acts:
         k = a["start_time"][:10]
-        load[k] = load.get(k, 0) + analytics._session_load(a)
+        hard[k] = max(hard.get(k, 0), hardness(a, hr_max))         # the hardest session gives the day its colour
         mins[k] = mins.get(k, 0) + (a.get("duration_s") or 0) / 60
-    top = sorted(load.values())[int(len(load) * .9)] if load else 1      # one huge day must not pale the rest
     days = [(monday - dt.timedelta(weeks=11) + dt.timedelta(days=i)) for i in range(84)]
     form = analytics.form_curve()
     return {"week": {"done_h": round(done_min / 60, 1), "total_h": round(total / 60, 1),
                      "pct": round(100 * done_min / total) if total else 0, "rings": rings},
-            "form": {"value": form["form"], "state": form["state"]} if form.get("available") else None,
+            "form": form_now(form) if form.get("available") else None,
             "days": [{"date": d.isoformat(), "min": round(mins.get(d.isoformat(), 0)), "future": d > today,
-                      "level": min(4, math.ceil(load[d.isoformat()] / top * 4)) if load.get(d.isoformat()) else 0} for d in days]}
+                      "level": hard.get(d.isoformat(), 0)} for d in days]}
