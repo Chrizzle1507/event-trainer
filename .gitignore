@@ -17,3 +17,8 @@ static/*_original.JPG
 
 # smaller copies of the private photos
 static/photo-*.jpg
+
+# built Windows program
+build/
+dist/
+*.spec

@@ -38,13 +38,21 @@ All training data in these pictures is made up.
 
 ## Requirements
 
-- Python 3.12 or newer
+- Python 3.12 or newer (not needed for the Windows program)
 - A Garmin Connect account (or an exported activity list, see below)
 - An internet connection for Garmin, fonts, charts and map tiles
 
 ## Install and start
 
-### Windows
+### Windows, without Python
+
+1. Download `Event-TRAINer.exe` from the [latest release](https://github.com/Chrizzle1507/event-trainer/releases/latest).
+2. Double-click it. The first start takes a little longer, then your browser opens the app.
+
+The program is not signed, so Windows may warn you at the first start. Choose **More info**, **Run anyway**.
+Your data is kept in `%LOCALAPPDATA%\Event TRAINer`. To update, replace the file with the new one.
+
+### Windows, with Python
 
 1. Download the repository (green **Code** button, **Download ZIP**) and unzip it, or clone it.
 2. Double-click `start.bat`. The first start creates a virtual environment and installs the
