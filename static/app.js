@@ -333,7 +333,9 @@ function renderCards(s, f) {
 }
 
 const ACT_VAL = { date: a => a.start_time || "", sport: a => a.sport || "", name: a => (a.name || "").toLowerCase(),
-  dist: a => a.distance_m || 0, dur: a => a.duration_s || 0, hr: a => a.avg_hr || 0, pace: a => paceSecPerKm(a) ?? 1e9 };
+  dist: a => a.distance_m || 0, dur: a => a.duration_s || 0, hr: a => a.avg_hr || 0, pace: a => actFilter === "bike" ? -(a.power_w || 0) : paceSecPerKm(a) ?? 1e9 };
+// rides: watts (speed only if the ride was recorded without power), everything else: pace
+const effortStr = a => a.sport === "bike" && a.power_w ? `${a.power_w} W` : paceStr(a) === "–" ? "" : de(paceStr(a));
 function renderActs() {
   const cutoff = new Date(Date.now() - dashWeeks * 7 * 864e5).toISOString().slice(0, 10);
   let list = allActs.filter(a => (actFilter === "all" || a.sport === actFilter) && (a.start_time || "").slice(0, 10) >= cutoff);
@@ -346,13 +348,14 @@ function renderActs() {
   list = list.slice(0, actAll ? 50 : 10);
   $("#actMore").textContent = total > 10 ? (actAll ? "Weniger anzeigen" : `${Math.min(total, 50)} anzeigen`) : "";
   $("#actMore").classList.toggle("hidden", total <= 10);
+  $("#actPace").textContent = { all: "Tempo / Watt", bike: "Watt (NP)" }[actFilter] || "Tempo";
   const tb = $("#actTable tbody");
   tb.innerHTML = list.length ? list.map(a => `<tr onclick="openDetail(${a.id})">
     <td>${fmtDateShort(a.start_time)}<span class="wide">${String(a.start_time).slice(0, 4)}</span></td>
     <td><span class="act-name" title="${TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport] || a.sport}">${sportIcon(a.sport)}<span>${esc(a.name) || TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport]}</span></span></td>
     <td class="num">${a.distance_m > 50 ? de((a.distance_m / 1000).toFixed(1)) : ""}</td>
     <td class="num">${fmtHMS(a.duration_s)}</td>
-    <td class="num wide">${paceStr(a) === "–" ? "" : de(paceStr(a))}</td>
+    <td class="num wide">${effortStr(a)}</td>
     <td class="num wide">${a.avg_hr ? Math.round(a.avg_hr) : ""}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Keine Aktivitäten in diesem Zeitraum.</td></tr>`;
   $$("#actTable th.sortable").forEach(th => th.setAttribute("aria-sort", th.dataset.key === actSort ? (actDir < 0 ? "descending" : "ascending") : "none"));
 }
@@ -851,8 +854,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=36" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=36" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=37" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=37" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {

@@ -171,6 +171,7 @@ def activities(sport: str = "all", limit: int = 50) -> list[dict[str, Any]]:
     for a in db.get_activities(sport if sport != "all" else None)[:limit]:
         raw = json.loads(a.pop("raw") or "{}") if a.get("raw") else {}
         a["type_key"] = (raw.get("activityType") or {}).get("typeKey")   # e.g. yoga, hiit
+        a["power_w"] = round(raw.get("normPower") or raw.get("avgPower") or 0) or None   # NP like in the bike analysis
         out.append(a)
     return out
 
