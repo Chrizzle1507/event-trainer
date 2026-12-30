@@ -189,6 +189,8 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; }
 .lvl-t { display: inline-flex; align-items: center; gap: 9px; }
 
 /* ---- hint + folds ---- */
+#nightSeg { margin-top: 14px; }
+#nightLine { margin: 14px 4px 0; font-size: .95rem; }
 .hint { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 13px 8px 13px 18px; background: var(--panel); border-radius: var(--r); font-size: .95rem; }
 .hint div { flex: 1; padding-top: 2px; } .hint p + p { margin-top: 6px; }
 .hint > button { min-height: 40px; width: 40px; padding: 8px; margin-block: -6px; } .hint div button { margin-top: 10px; }

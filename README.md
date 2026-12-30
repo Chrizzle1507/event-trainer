@@ -19,6 +19,8 @@ The interface speaks English and German (switch it in the settings).
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
 - **Analysis**: VO₂max from Garmin, how far you can already hold your goal pace, easy pace at the same pulse,
   long run stability, power curve, fitness and fatigue, race times, kilometres of your shoes and bikes
+- **Recovery** (optional, off by default): sleep, resting heart rate and HRV with your usual range, for people
+  who wear the watch at night. Switch it on in the settings. It only shows numbers, the plan does not use them
 - **Map**: heat map of your routes
 - **To the watch**: sends runs and rides to your Garmin calendar when you click, every step with a length
   and a target pace or power
@@ -85,6 +87,7 @@ Export your activity list as CSV in Garmin Connect and enter the folder under
 ## Privacy
 
 - Your data is stored in `data/trainer.db` on your computer. The `data/` folder is excluded from git.
+- Sleep, resting heart rate and HRV are only loaded if you switch that on. After switching it off you can delete them.
 - Your Garmin password is used once to sign in and is not stored. A session token is kept in `data/.garmin_token/`.
 - The page loads fonts from Google, Chart.js from jsDelivr, Leaflet from unpkg and map tiles from
   OpenStreetMap. These services see your IP address, and the tile server sees which map area you look at.
@@ -117,6 +120,7 @@ app/
   recovery.py      the days after a race
   race.py          goal check and race-day plan
   analytics.py     training load, race predictions, zones, personal bests
+  nights.py        optional: sleep, resting heart rate and HRV
   insights.py      analysis pages and the graphics on the start page
   garmin_sync.py   Garmin sign-in, sync and sending workouts
   fit_import.py    CSV and FIT import

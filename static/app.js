@@ -120,9 +120,10 @@ addEventListener("resize", parallax);
 // ---------- tabs ----------
 // every page has its own address (the same list is in main.py): path → tab, analysis view
 const PAGES = { "/": ["dashboard"], "/plan": ["events"], "/map": ["karte"], "/settings": ["setup"], "/analysis": ["analyse", "overview"],
-  "/analysis/running": ["analyse", "run"], "/analysis/cycling": ["analyse", "bike"], "/analysis/load": ["analyse", "load"], "/analysis/race-times": ["analyse", "race"] };
+  "/analysis/running": ["analyse", "run"], "/analysis/cycling": ["analyse", "bike"], "/analysis/load": ["analyse", "load"], "/analysis/race-times": ["analyse", "race"], "/analysis/recovery": ["analyse", "nights"] };
 const mark = (links, on) => links.forEach(x => { x.classList.toggle("active", x === on); if (x === on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
 function openPage(path, push = true) {
+  if (path === "/analysis/recovery" && !I18N.nights) path = "/analysis";      // switched off in the settings
   const [tab, view] = PAGES[path] || PAGES["/"], link = $(`[data-tab=${tab}]`), changed = tab !== activeTab;
   if (push && path !== location.pathname) history.pushState(null, "", path);
   mark($$("[data-tab]"), link);
@@ -173,6 +174,7 @@ async function loadDashboard() {
   await Promise.all([
     api("/api/suggestion").catch(() => null).then(renderSuggest).finally(() => $("#dashboard").classList.remove("loading")),
     api(`/api/summary?sport=all&weeks=${dashWeeks}`).then(renderCards),
+    nightLine(),
     api("/api/activities?sport=all&limit=500").then(acts => { allActs = acts; renderActs(); }),
   ]);
 }
@@ -525,7 +527,8 @@ async function loadAnalyse() {
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
     renderFormChart(f); renderZones(ins.zones); renderVolume(vol);
-  } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
+  } else if (view === "nights") renderNights(await api("/api/nights"));
+  else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
 }
 // shoes and bikes as entered in Garmin Connect; without any the panel stays away
 function renderGear(box, list) {
@@ -712,6 +715,61 @@ function renderVo2(v) {
       tooltip: { displayColors: false, callbacks: { title: c => fmtDate(dayIso(c[0].parsed.x)), label: c => `VO₂max ${one(c.parsed.y)}` } } } } });
   $("#vo2Note").innerHTML = `<p class="muted">${T`All values come straight from Garmin.`}</p>`;
 }
+// ---------- recovery data (optional, switched on in the settings) ----------
+let nightData, nightMonths = 3, nightCharts = [];
+const hm = min => { const m = Math.round(min); return `${~~(m / 60)}:${pad(m % 60)}`; }, whole = v => num(Math.round(v));
+const NIGHT = { sleep: { box: "#sleepBox", say: v => `${hm(v)} h`, color: "--strength" }, pulse: { box: "#pulseBox", say: v => T`${whole(v)} bpm`, color: "--fatigue" }, hrv: { box: "#hrvBox", say: v => `${whole(v)} ms`, color: "--run" } };
+segInit("#nightRange", "m", m => { nightMonths = +m; renderNights(nightData); });
+function renderNights(d) {
+  nightData = d; nightCharts.forEach(c => c.destroy()); nightCharts = [];
+  if (!d.on) return;
+  const today = dayNo(new Date().toISOString().slice(0, 10)), all = Object.keys(NIGHT).flatMap(k => d[k].points.map(p => dayNo(p[0])));
+  const from = nightMonths ? today - Math.round(nightMonths * 30.44) : Math.min(today - 30, ...all);
+  for (const [k, { box, say, color }] of Object.entries(NIGHT)) {
+    const m = d[k], pts = m.points.filter(p => dayNo(p[0]) >= from), col = css(color), st = (a, b, c) => `<div><span class="muted">${a}</span><b>${b}</b><span class="muted">${c}</span></div>`;
+    if (!m.last) { $(box).innerHTML = `<p class="muted">${T`No values yet. They come after a night with the watch on.`}</p>`; continue; }
+    $(box).innerHTML = `<div class="vo2-stats">${st(T`Last night measured`, say(m.last[1]), fmtDate(m.last[0]))}${st(T`Average over 7 days`, m.week == null ? "–" : say(m.week), m.week_nights === 1 ? T`1 night` : T`${m.week_nights} nights`)}${
+      m.usual ? st(T`Your usual range`, `${say(m.usual[0]).replace(/ .*/, "")}–${say(m.usual[1])}`, T`from the last ${d.window} days`) : st(T`Your usual range`, "–", T`${m.recent} of ${d.enough} nights so far`)}</div>`
+      + (pts.length ? `<div class="chart-box"><canvas></canvas></div>` : `<p class="muted">${T`No nights in this period.`}</p>`);
+    if (!pts.length) continue;
+    // a gap of more than a week interrupts the lines
+    const xs = []; pts.forEach((p, i) => { const x = dayNo(p[0]); if (i && x - xs.at(-1).x > 7) xs.push({ x: x - 1, p: [] }); xs.push({ x, p }); });
+    const col3 = i => xs.map(({ x, p }) => ({ x, y: p[i] ?? null })), plain = { pointRadius: 0, pointHoverRadius: 0, borderWidth: 0 };
+    const sc = lineScales(); Object.assign(sc.x, { type: "linear", min: from, max: today + 1, ticks: { ...AX, maxRotation: 0, autoSkip: false, callback: n => fmtDateShort(dayIso(n)) },
+      afterBuildTicks: ax => { const n = innerWidth < 700 ? 3 : 6, step = Math.max(1, Math.round((today - from) / n)); ax.ticks = Array.from({ length: n }, (_, i) => ({ value: today - i * step })).filter(t => t.value >= from).reverse(); } });
+    sc.y.grace = "8%"; sc.y.ticks = { ...AX, maxTicksLimit: 5, callback: say }; if (k === "sleep") sc.y.ticks.stepSize = 60;
+    nightCharts.push(new Chart($(box + " canvas"), { type: "line", data: { datasets: [
+      { ...plain, label: "lo", data: col3(3) }, { ...plain, label: T`Your usual range`, data: col3(4), fill: "-1", backgroundColor: col + "22" },
+      { label: T`Average over 7 days`, data: col3(2), borderColor: col, backgroundColor: col, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 0 },
+      { label: T`Single night`, data: col3(1), showLine: false, pointRadius: 2.5, pointHoverRadius: 5, borderColor: col + "90", backgroundColor: col + "90" }] },
+      options: { animation: false, interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { align: "start", labels: { filter: l => l.text !== "lo" && (l.datasetIndex !== 1 || pts.some(p => p[3] != null)) } },
+        tooltip: { filter: c => c.datasetIndex > 1 && c.parsed.y != null, callbacks: { title: c => c.length ? fmtDate(dayIso(c[0].parsed.x)) : "", label: c => `${c.dataset.label}: ${say(c.parsed.y)}` } } } } }));
+  }
+}
+// one factual line under today's session, only on days with a measured night
+async function nightLine() {
+  const n = I18N.nights ? (await api("/api/nights").catch(() => ({}))).today : null, el = $("#nightLine");
+  el.classList.toggle("hidden", !n);
+  if (n) el.innerHTML = `${T`Last night`}: ${[T`${hm(n.sleep)} h sleep`, n.pulse && T`resting heart rate ${whole(n.pulse)}`, n.hrv && `HRV ${whole(n.hrv)} ms`].filter(Boolean).join(", ")}`;
+}
+function showNightSwitch(stored) {
+  I18N.nights = !!I18N.nights;
+  $$("#nightSeg button").forEach(b => b.classList.toggle("active", !!b.dataset.on === I18N.nights));
+  $("#anaView [data-v=nights]").classList.toggle("hidden", !I18N.nights);
+  const msg = $("#nightMsg"), n = stored === 1 ? T`1 night` : T`${stored} nights`; msg.className = "msg"; msg.innerHTML = "";
+  if (I18N.nights) msg.innerHTML = stored ? T`${n} loaded.` : T`Garmin has no nights for you yet. They appear here after the next sync.`;
+  else if (stored) { msg.innerHTML = `${T`Switched off. ${n} are still stored on this computer.`} <button class="ghost sm">${T`Delete them`}</button>`;
+    msg.querySelector("button").onclick = async () => { await api("/api/nights", { method: "DELETE" }); showNightSwitch(0); toast(T`Deleted.`); }; }
+}
+segInit("#nightSeg", "on", async on => {
+  if (!!on === I18N.nights) return;
+  const msg = $("#nightMsg"), seg = $$("#nightSeg button"); seg.forEach(b => b.disabled = true);
+  msg.className = "msg"; msg.textContent = on ? T`Loading the nights of the last year …` : "";
+  try { const r = await api("/api/nights", { method: "POST", body: JSON.stringify({ on: !!on }) }); I18N.nights = r.on; showNightSwitch(r.stored); nightLine();
+    if (!r.on && anaView === "nights") { anaView = "overview"; $("[data-tab=analyse]").href = "/analysis"; }
+  } catch (err) { showNightSwitch(0); msg.className = "msg err"; msg.textContent = err.message; }
+  finally { seg.forEach(b => b.disabled = false); }
+});
 let roadChart;
 function renderRoad(r) {
   roadChart?.destroy(); roadChart = null;
@@ -1222,6 +1280,7 @@ function renderFill(f) {
 
 // ---------- init ----------
 (async function init() {
+  showNightSwitch(0); api("/api/nights").then(d => showNightSwitch(d.stored)).catch(() => {});
   if (location.pathname !== "/") openPage(location.pathname, false);
   await Promise.all([refreshStatus(), loadDashboard()]); parallax(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once

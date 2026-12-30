@@ -14,7 +14,7 @@ from typing import Any
 
 from garminconnect import Garmin
 
-from . import analytics, db, focus
+from . import analytics, db, focus, nights
 from .i18n import tr
 
 TOKEN_DIR = Path(__file__).resolve().parent.parent / "data" / ".garmin_token"
@@ -185,6 +185,11 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
         sync_gear(api)
     except Exception:  # noqa: BLE001
         pass
+    if nights.enabled():
+        try:        # "reload an older period" reaches back two years at most: 28 days per request
+            nights.load(api, None if since_last else min(days, 730) if days > 0 else 730)
+        except Exception:  # noqa: BLE001
+            pass
     focus.note_ftp()
     runs = sum(1 for r in rows if r["sport"] == "run")
     bikes = sum(1 for r in rows if r["sport"] == "bike")
@@ -238,6 +243,13 @@ def sync_gear(api: Garmin | None = None) -> int:
             uses[uuid] = [a["activityId"] for a in api.get_gear_activities(uuid) or [] if a.get("activityId")]
     db.set_gear(items, uses)
     return len(items)
+
+
+def sync_nights() -> int:
+    """Called when the recovery data is switched on."""
+    if not has_token():
+        raise RuntimeError(tr("Not signed in. Please connect to Garmin first."))
+    return nights.load(_client_from_token())
 
 
 def _fetch_all(api: Garmin, batch: int = 100, hard_cap: int = 10000) -> list[dict[str, Any]]:

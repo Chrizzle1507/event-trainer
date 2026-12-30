@@ -105,6 +105,9 @@ def init_db() -> None:
         # Garmin's VO2max with one decimal; the activities only carry the rounded number
         conn.execute("""CREATE TABLE IF NOT EXISTS vo2max (
             date TEXT, sport TEXT, value REAL, PRIMARY KEY (date, sport))""")
+        # one row per night with the watch on, only filled when that is switched on (nights.py)
+        conn.execute("""CREATE TABLE IF NOT EXISTS nights (
+            date TEXT PRIMARY KEY, sleep INTEGER, pulse REAL, hrv REAL)""")
         # shoes, bikes and so on as entered in Garmin Connect, and which activity used what
         conn.execute("""CREATE TABLE IF NOT EXISTS gear (
             uuid TEXT PRIMARY KEY, type TEXT, name TEXT, model TEXT, active INTEGER,
@@ -307,6 +310,23 @@ def get_vo2max(sport: str = "run") -> list[tuple[str, float]]:
     with get_conn() as conn:
         return [(r["date"], r["value"]) for r in
                 conn.execute("SELECT date, value FROM vo2max WHERE sport=? ORDER BY date", (sport,))]
+
+
+# ---------- nights: minutes of sleep, resting heart rate, HRV in ms ----------
+
+def set_nights(rows: list[tuple[str, int, float | None, float | None]]) -> None:
+    with get_conn() as conn:
+        conn.executemany("INSERT OR REPLACE INTO nights (date, sleep, pulse, hrv) VALUES (?,?,?,?)", rows)
+
+
+def get_nights() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM nights ORDER BY date")]
+
+
+def delete_nights() -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM nights")
 
 
 # ---------- gear ----------

@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/style.css?v=63" />
+  <link rel="stylesheet" href="/static/style.css?v=64" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -74,6 +74,7 @@
       <div class="today-photo"><img src="/static/photo-start.jpg?v=50" alt="" /></div>
       <div id="todayBox" class="today-body"></div>
     </div>
+    <p id="nightLine" class="muted hidden"></p>
     <div id="hintBox"></div>
     <div id="prepBox"></div>
     <div id="weekBox"></div>
@@ -163,6 +164,7 @@
       <a href="/analysis/cycling" data-v="bike">Cycling</a>
       <a href="/analysis/load" data-v="load">Load</a>
       <a href="/analysis/race-times" data-v="race">Race times</a>
+      <a href="/analysis/recovery" data-v="nights">Recovery</a>
     </div>
 
     <div class="ana" data-ana="overview">
@@ -265,6 +267,17 @@
       <div class="panel"><h3>Estimated race times</h3><div id="predBox"></div></div>
       <div class="panel"><h3>Personal bests</h3><div id="bestsBox" class="rows"></div></div>
     </div>
+
+    <div class="ana hidden" data-ana="nights">
+      <div class="panel-head">
+        <p class="muted">Only nights with the watch on. The training plan does not use these values.</p>
+        <div class="seg" id="nightRange">
+          <button data-m="3" class="active">3 months</button><button data-m="12">1 year</button><button data-m="0">All time</button>
+        </div></div>
+      <div class="panel"><h3>Sleep</h3><div id="sleepBox"></div></div>
+      <div class="panel"><h3>Resting heart rate</h3><div id="pulseBox"></div></div>
+      <div class="panel"><h3>Heart rate variability (HRV)</h3><div id="hrvBox"></div></div>
+    </div>
   </section>
 
   <!-- MAP -->
@@ -318,6 +331,12 @@
       <h3>Language</h3>
       <div class="seg" id="langSeg"></div>
     </div>
+    <div class="panel">
+      <h3>Recovery data from Garmin</h3>
+      <p class="muted">Sleep, resting heart rate and HRV, for people who wear the watch at night. You get an extra page in the analysis. Your training plan stays the same.</p>
+      <div class="seg" id="nightSeg"><button data-on="">Off</button><button data-on="1">On</button></div>
+      <div id="nightMsg" class="msg"></div>
+    </div>
     <details class="fold"><summary>Reload an older period</summary>
       <div class="controls">
         <select id="syncDays" aria-label="Period">
@@ -356,6 +375,6 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/app.js?v=63"></script>
+<script src="/static/app.js?v=64"></script>
 </body>
 </html>

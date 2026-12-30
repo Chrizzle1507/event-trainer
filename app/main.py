@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, db, focus, garmin_sync, i18n, suggestions
+from . import analytics, db, focus, garmin_sync, i18n, nights, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
 
@@ -92,7 +92,7 @@ def _page(lang: str) -> str:
     photos = {n: (BASE / "static" / f"photo-{n}.jpg").exists() for n in ("start", "finish")}
     if not photos["start"]:
         body = re.sub(r'\s*<div class="today-photo">.*?</div>', "", body).replace('<div class="today"', '<div class="today slim"', 1)
-    data = json.dumps({"lang": lang, "photos": photos, "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"lang": lang, "photos": photos, "nights": nights.enabled(), "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
     return (head.replace('<html lang="en">', f'<html lang="{lang}">').replace("</head>", f"  <script>window.I18N = {data};</script>\n</head>")
             + "<body>" + body)
 
@@ -107,6 +107,7 @@ def _page(lang: str) -> str:
 @app.get("/analysis/cycling")
 @app.get("/analysis/load")
 @app.get("/analysis/race-times")
+@app.get("/analysis/recovery")
 def index() -> HTMLResponse:
     # no-cache: otherwise the browser keeps an old page that points at old assets
     return HTMLResponse(_page(language()), headers={"Cache-Control": "no-cache"})
@@ -371,6 +372,35 @@ def run_analysis() -> dict[str, Any]:
 @cached
 def gear() -> list[dict[str, Any]]:
     return training_insights.gear()
+
+
+# ---------- recovery data (optional) ----------
+
+class NightsIn(BaseModel):
+    on: bool
+
+
+@app.get("/api/nights")
+@cached
+def get_nights() -> dict[str, Any]:
+    return nights.report()
+
+
+@app.post("/api/nights")
+def switch_nights(body: NightsIn) -> dict[str, Any]:
+    if body.on:
+        try:                        # only on once Garmin has answered
+            garmin_sync.sync_nights()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=why(e))
+    db.set_setting("nights_on", body.on)
+    return {"on": body.on, "stored": len(db.get_nights())}
+
+
+@app.delete("/api/nights")
+def delete_nights() -> dict[str, Any]:
+    nights.forget()
+    return {"stored": 0}
 
 
 @app.get("/api/power-curve")
