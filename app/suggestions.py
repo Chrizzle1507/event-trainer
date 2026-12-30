@@ -311,7 +311,9 @@ def plan_overview(event_id: int | None = None, draft: dict[str, Any] | None = No
             "key": key, "sessions_list": sess_list, "started": started, "done_count": sum(1 for s in counted if s.get("done")),
             "is_race_week": w["is_race_week"], "note": w["note"], "deload": w["recovery"], "back": bool(w["easy"]), "why": w["why"], "runs": w["runs"],
             "current": w["start"] == this_monday, "left": w["left"]})
-    return {"event": {**ev, "config": goal["config"]}, "weeks_total": plan["weeks_total"], "weeks": weeks, "recommendation": outlook.verdict(plan),
+    verdict = outlook.verdict(plan)
+    return {"event": {**ev, "config": goal["config"]}, "weeks_total": plan["weeks_total"], "weeks": weeks, "recommendation": verdict,
+            "offers": outlook.offers(goal) if draft and verdict["refused"] else [],
             "race_prep": race_prep(goal), "stages": recovery.stages(ev), "checks": outlook.notes(plan, weeks)}
 
 

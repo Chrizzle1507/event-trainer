@@ -1147,7 +1147,7 @@ function wizBody(withWeek) {
   return { name: w.name, date: w.date, sport: w.sport, target_distance_km: wizKm(), goal_time_s: w.timed ? parseHMS(w.time) : null, config };
 }
 const wizStep = (n, title, body, next) => `<p class="wiz-no muted">${T`Step ${n} of 4`}</p><h3>${title}</h3>${body}<p class="msg err hidden" id="wizErr" role="alert"></p>
-  <div class="wiz-nav">${n > 1 ? `<button type="button" class="ghost" onclick="wizGo(-1)">${T`Back`}</button>` : ""}<button type="submit">${next}</button></div>`;
+  <div class="wiz-nav">${n > 1 ? `<button type="button" class="ghost" onclick="wizGo(-1)">${T`Back`}</button>` : ""}${next ? `<button type="submit">${next}</button>` : `<button type="button" class="ghost" onclick="wizGo(-3)">${T`Change the goal`}</button>`}</div>`;
 const check = (k, text, note) => `<label class="wiz-check"><input type="checkbox" data-w="${k}" ${wiz[k] ? "checked" : ""} /><span>${text}<small>${note}</small></span></label>`;
 
 function wizGoal() {
@@ -1199,7 +1199,26 @@ function wizWeek() {
     <div class="wiz-counts">${stepper("run", T`Running`)}${stepper("bike", T`Cycling`)}${stepper("swim", T`Swimming`)}${stepper("strength", T`Strength`)}</div>
     ${all > free ? `<p class="cap-warn">${T`${all} sessions on ${free} days: some days get two sessions, and what does not fit is left out.`}</p>` : ""}`, T`Show the plan`);
 }
+// a goal that is out of reach gets no plan, but something that works
+const offerText = o => o.kind === "time" ? T`Aim for ${fmtHMS(o.value)}` : o.kind === "km" ? T`Take the shorter distance: ${wiz.sport === "tri" ? TRI_KM.find(x => Math.abs(x[0] - o.value) < 1)[1] : distName(o.value)}`
+  : o.kind === "date" ? T`Look for a race from ${fmtDate(o.value)} on` : T`Finish it well, without a goal time`;
+function wizRefused() {
+  const p = wiz.plan, rec = p.recommendation;
+  return wizStep(4, T`This goal is out of reach`, `<p class="wiz-verdict verdict ${rec.level}">${rec.verdict}</p><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul>
+    ${p.offers.length ? `<h4>${T`This works`}</h4><div class="wiz-offers">${p.offers.map((o, i) => `<button type="button" onclick="wizTake(${i})">${offerText(o)}</button>`).join("")}</div>` : ""}`, "");
+}
+async function wizTake(i) {
+  const o = wiz.plan.offers[i];
+  if (o.kind === "time") wiz.time = fmtHMS(o.value);
+  else { wiz.timed = false; wiz.legs = {}; }
+  if (o.kind === "km") { if (wiz.sport === "bike") wiz.km = o.value; else wiz.preset = o.value; }
+  if (o.kind === "date") wiz.date = o.value;
+  $$(".wiz-offers button").forEach(b => b.disabled = true);
+  try { await wizDraft(); drawWizard(); wizTop(); } catch (x) { drawWizard(); wizError(x.message); }
+}
+const wizDraft = async () => { wiz.plan = await api("/api/plan-draft", { method: "POST", body: JSON.stringify(wizBody(true)) }); };
 function wizPreview() {
+  if (wiz.plan.recommendation?.refused) return wizRefused();
   const p = wiz.plan, rec = p.recommendation, maxH = Math.max(...p.weeks.map(x => x.hours)), first = p.weeks.find(x => x.sessions_list.some(s => !s.rest && !s.before)) || p.weeks[0];
   return wizStep(4, T`This is your plan`, `${rec ? `<p class="wiz-verdict verdict ${rec.level}">${rec.verdict}</p><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul>` : ""}
     ${p.checks.length ? `<h4>${T`Good to know`}</h4><ul class="plain-list">${p.checks.map(x => `<li>${esc(x.text)}</li>`).join("")}</ul>` : ""}
@@ -1255,7 +1274,7 @@ $("#wizard").onsubmit = async e => {
     if (wiz.step === 3) {
       if (!Object.values(wiz.days).some(x => x)) throw new Error(T`Please keep at least one day free for training.`);
       wiz.rest_days = Math.max(1, 7 - Object.values(wiz.days).filter(x => x).length, Math.min(wiz.rest_days, 7 - wiz.sessions.run - wiz.sessions.bike));
-      wiz.plan = await api("/api/plan-draft", { method: "POST", body: JSON.stringify(wizBody(true)) });
+      await wizDraft();
     }
     wiz.step++; drawWizard(); wizTop();
   } catch (x) { wizError(x.message); btn.disabled = false; }

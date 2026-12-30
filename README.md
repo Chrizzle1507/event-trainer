@@ -16,7 +16,8 @@ The interface speaks English and German (switch it in the settings).
   (read from your recorded training), your time per day, a preview. From the first 5 km with walking breaks
   to a fast marathon or a long-distance triathlon
 - **An honest answer to your goal**: what your training points to today, what is realistic on race day, and what to
-  aim for instead if the time is too short or the goal too fast. The decision stays yours
+  aim for instead. Ambitious goals get a warning. Goals that are out of reach, like a marathon in 2:30 after a year
+  of jogging or any marathon in four weeks from zero, are refused with a time, distance or date that works
 - **What you really did counts**: every week is calculated from the weeks before it. Missed sessions are not caught
   up, and after a break or an injury training starts again short and easy
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder

@@ -456,7 +456,8 @@
   "{sport} hardly fits into the minutes you entered, and a triathlon needs all three parts. Take out sessions of another sport or free more time.": "{sport} passt kaum in die Minuten, die du angegeben hast, und ein Triathlon braucht alle drei Teile. Nimm Einheiten einer anderen Sportart heraus oder plane mehr Zeit ein.",
   "Race day. Start at about {a}/km, that is what your training shows, and speed up at the end if you can.": "Renntag. Lauf etwa mit {a}/km los, das zeigt dein Training, und werde am Ende schneller, wenn es geht.",
   "{time} for {km} km cannot be right. Please check your race result, the format is h:mm:ss.": "{time} für {km} km kann nicht stimmen. Bitte prüfe dein Rennergebnis, das Format ist h:mm:ss.",
-  "{time} for {km} km does not fit your recorded runs. They point to about {best}, and your longest run of the last year has {long} km. The plan goes by the recordings, so leave this field empty. If the race is missing in the app, load the period with it in the settings first.": "{time} für {km} km passt nicht zu deinen aufgezeichneten Läufen. Sie deuten auf etwa {best}, und dein längster Lauf im letzten Jahr hatte {long} km. Der Plan richtet sich nach den Aufzeichnungen, lass das Feld also leer. Falls das Rennen in der App fehlt, lade zuerst in den Einstellungen den Zeitraum dazu."
+  "{time} for {km} km does not fit your recorded runs. They point to about {best}, and your longest run of the last year has {long} km. The plan goes by the recordings, so leave this field empty. If the race is missing in the app, load the period with it in the settings first.": "{time} für {km} km passt nicht zu deinen aufgezeichneten Läufen. Sie deuten auf etwa {best}, und dein längster Lauf im letzten Jahr hatte {long} km. Der Plan richtet sich nach den Aufzeichnungen, lass das Feld also leer. Falls das Rennen in der App fehlt, lade zuerst in den Einstellungen den Zeitraum dazu.",
+  "The app does not know any run of yours that makes {goal} plausible. Enter a race or a fast run from the last months, or connect Garmin first.": "Die App kennt keinen Lauf von dir, der zu {goal} passt. Trag ein Rennen oder einen schnellen Lauf aus den letzten Monaten ein oder verbinde zuerst Garmin."
  },
  "ui": {
   " <small>of {0} km</small>": " <small>von {0} km</small>",
@@ -955,6 +956,13 @@
   "This is the average of the last six weeks, read from your recordings. It cannot be changed, because the plan is built on what you really train. Is something missing? Load an older period in the settings first.": "Das ist der Durchschnitt der letzten sechs Wochen aus deinen Aufzeichnungen. Er lässt sich nicht ändern, weil der Plan auf dem aufbaut, was du wirklich trainierst. Fehlt etwas? Dann lade zuerst in den Einstellungen einen älteren Zeitraum.",
   "The app reads your level from your recordings wherever it can. There are too few of them for {0}, so please tell the app what you did in the last six weeks.": "Die App liest deinen Stand aus den Aufzeichnungen, wo es geht. Zu wenige gibt es für: {0}. Trag dort bitte ein, was du in den letzten sechs Wochen gemacht hast.",
   "There are too few recordings to read your level from them. Please tell the app what you did in the last six weeks.": "Es gibt noch zu wenige Aufzeichnungen, um deinen Stand daraus zu lesen. Trag bitte ein, was du in den letzten sechs Wochen gemacht hast.",
-  "The plan gets much better with your real data. Connect Garmin first, then the app reads your level by itself.": "Mit deinen echten Daten wird der Plan deutlich besser. Verbinde zuerst Garmin, dann liest die App deinen Stand selbst aus."
+  "The plan gets much better with your real data. Connect Garmin first, then the app reads your level by itself.": "Mit deinen echten Daten wird der Plan deutlich besser. Verbinde zuerst Garmin, dann liest die App deinen Stand selbst aus.",
+  "Change the goal": "Ziel ändern",
+  "Aim for {0}": "{0} anpeilen",
+  "Take the shorter distance: {0}": "Kürzere Strecke nehmen: {0}",
+  "Look for a race from {0} on": "Rennen ab dem {0} suchen",
+  "Finish it well, without a goal time": "Gut ankommen, ohne Zielzeit",
+  "This goal is out of reach": "Dieses Ziel ist nicht erreichbar",
+  "This works": "Das geht"
  }
 }

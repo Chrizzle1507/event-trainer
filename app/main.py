@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, db, focus, garmin_sync, i18n, nights, outlook, suggestions
+from . import analytics, coach, db, focus, garmin_sync, i18n, nights, outlook, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
 
@@ -619,18 +619,24 @@ def plan_setup(body: EventIn) -> dict[str, Any]:
     return _check(body)
 
 
+def _draft(body: EventIn, config: dict[str, Any]) -> dict[str, Any]:
+    return {"id": None, "name": body.name or tr("Race day"), "date": body.date, "sport": body.sport, "target_distance_km": body.target_distance_km,
+            "goal_time_s": body.goal_time_s, "config": config}
+
+
 @app.post("/api/plan-draft")
 @spoken
 def plan_draft(body: EventIn) -> dict[str, Any]:
     """The plan as it would be. Nothing is saved."""
-    ev = {"id": None, "name": body.name or tr("Race day"), "date": body.date, "sport": body.sport, "target_distance_km": body.target_distance_km,
-          "goal_time_s": body.goal_time_s, "config": _check(body)}
-    return suggestions.plan_overview(draft=ev)
+    return suggestions.plan_overview(draft=_draft(body, _check(body)))
 
 
 @app.post("/api/events")
 def create_event(body: EventIn) -> dict[str, Any]:
     config = _check(body)
+    verdict = outlook.verdict(coach.season(suggestions.draft_goal(_draft(body, config))))
+    if verdict["refused"]:
+        raise HTTPException(status_code=400, detail=i18n.localize(verdict["reasons"][0], language()))
     eid = db.add_event(body.name, body.date, body.sport, body.target_distance_km, body.goal_time_s, body.notes, config)
     db.clear_overrides_since(dt.date.today().isoformat())   # fresh plan, no stale edits
     return {"id": eid}

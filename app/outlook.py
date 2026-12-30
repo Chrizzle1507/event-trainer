@@ -1,10 +1,12 @@
 """What to expect from a plan: which time is realistic, whether goal and preparation fit together, what to watch out for.
 
-It informs and never forbids. Only typing errors are refused: a goal faster than any human has run, or a date in the past.
+An ambitious goal gets a warning. A goal that is out of reach is refused when the plan is made, together with one that works
+(see `offers`). A plan that exists already is never taken away.
 """
 from __future__ import annotations
 
 import datetime as dt
+import math
 from typing import Any
 
 from . import analytics, coach, recovery
@@ -147,6 +149,8 @@ def _needed(sport: str, km: float, e: float) -> dict[str, float]:
     return {"run": min(km * .8 * e / 60, 30 if km < 8 else 65 if km < 15 else 105 if km < 30 else 150 if km < 45 else 200)}
 
 
+# How much faster than the forecast a goal may be. Without a race the forecast is less certain, and a group makes a ride faster.
+_SLACK = {"race": .96, "run": .93, "tri": .93, "bike": .85}
 LEVEL = {"ok": tr("Realistic"), "easy": tr("Easily done"), "tight": tr("Ambitious"), "risk": tr("Not realistic"), "early": tr("Too early"), "done": tr("You are ready")}
 
 
@@ -154,7 +158,7 @@ def verdict(plan: dict[str, Any]) -> dict[str, Any]:
     """{"level", "verdict", "reasons", "forecast"}: the honest answer to “will this work?”."""
     s = plan["season"]
     goal, f, e, what = s.goal, forecast(plan), sum(s.p["easy"]) / 2, name(s.goal)
-    want, reasons, level = goal.get("goal_time_s"), [], "ok"
+    want, reasons, level, refused = goal.get("goal_time_s"), [], "ok", None
     weeks = max(0, round((s.race - dt.date.today()).days / 7))
     need = _needed(s.sport, s.km, e)
     if s.sport == "bike":
@@ -180,18 +184,20 @@ def verdict(plan: dict[str, Any]) -> dict[str, Any]:
         elif blind and analytics.vdot_for_time(want, min(s.km, 42.195)) <= s.p["vdot"] + 14:
             level = "tight"
             reasons.append(tr("The app cannot judge {goal} yet, because it does not know how fast you are. Enter a race or a fast run you remember, or run 5 km as fast as you can in the first weeks.", goal=hms(want)))
-        elif want >= f["fast"] * .96:
+        elif want >= f["fast"] * _SLACK[s.sport if f["guess"] else "race"]:
             level = "tight"
             reasons.append(tr("Your training points to about {now} today and to {then} on race day. {goal} only works if everything goes well: no longer breaks, "
                               "good weather, a flat course.", now=_round(f["now"]), then=between(f), goal=hms(want)))
         else:
-            level = "risk"
+            level, refused = "risk", "time"
             years = f["fast"] / want - 1 > .12
+            if blind:
+                reasons.append(tr("The app does not know any run of yours that makes {goal} plausible. Enter a race or a fast run from the last months, or connect Garmin first.", goal=hms(want)))
             reasons.append(tr("{goal} is not possible by then. Your training points to about {now} today, and with this plan {then} is realistic in {weeks} weeks.",
                               goal=hms(want), now=_round(f["now"]), then=between(f), weeks=weeks))
             reasons.append(tr("The gap is too big for one plan, it takes years of steady training, if it works at all. Choose a step in between, for example {step}.", step=_round(f["fast"]))
                            if years else tr("Take {step} as the goal for this race and the faster time for a later one.", step=_round(f["fast"])))
-        if s.p.get("capped") and level != "easy" and s.sport == "run":
+        if s.p.get("capped") and level not in ("easy", "risk") and s.sport == "run":
             reasons.append(tr("You train at {p}/km instead of the goal pace of {g}/km. That makes you faster than training at a pace you cannot hold yet. The pace moves up as "
                               "soon as your runs show more.", p=pace(s.p["RP"]), g=pace(s.p["want"])))
     elif f and f.get("all", True) and (s.sport != "run" or s.p["source"] != "guess"):
@@ -212,6 +218,8 @@ def verdict(plan: dict[str, Any]) -> dict[str, Any]:
             reasons.append(tr("The longest {part} before the race will be {far}. That is short for {race}, so start slowly and plan walking breaks or an easy last part.",
                               part=part, far=far(weakest), race=what) if weakest != "bike" else
                            tr("The longest ride before the race will be {far}. That is short for {race}, so start slowly and stop at the food stations.", far=far(weakest), race=what))
+        if ready < .5:                                              # not even half of what the distance needs
+            refused = "distance"
     elif weeks <= 2 and level in ("ok", "easy") and not want:
         level = "done"
     if s.total <= 2:
@@ -223,7 +231,7 @@ def verdict(plan: dict[str, Any]) -> dict[str, Any]:
                        if s.p["source"] == "runs" else tr("The app does not know any run of yours yet, so the paces are a careful guess. Run by feel at first, they adjust themselves."))
     if not reasons:
         reasons.append(tr("The preparation is long enough and grows step by step from what you do now."))
-    return {"level": level, "verdict": LEVEL[level], "reasons": reasons, "ambitious": level in ("tight", "risk"),
+    return {"level": level, "verdict": LEVEL[level], "reasons": reasons, "ambitious": level in ("tight", "risk"), "refused": refused,
             "forecast": {k: round(f[k]) for k in ("now", "fast", "slow")} if f and f.get("all", True) else None}
 
 
@@ -234,6 +242,31 @@ def _score(sport: str, sec: float, km: float) -> float:
     if sport == "bike":
         return (km / (sec / 3600) - 20) * 5.5
     return (185 - sec / (km * 10)) * 1.05
+
+
+def offers(goal: dict[str, Any]) -> list[dict[str, Any]]:
+    """What works instead of a refused goal: [{"kind": "time" | "km" | "date" | "finish", "value"}]. Every offer was checked."""
+    first = verdict(coach.season(goal))
+    cfg = goal.get("config") or {}
+    calm = {**goal, "goal_time_s": None, "config": {**cfg, "profile": {**(cfg.get("profile") or {}), "goal": "finish", "legs": None}}}
+    works = lambda g: verdict(coach.season(g))["level"] != "early"
+    if first["refused"] == "time":
+        fast = first["forecast"]["fast"]
+        step = 30 if fast < 3600 else 60 if fast < 3 * 3600 else 300
+        return [{"kind": "time", "value": step * math.ceil(fast / step)}, {"kind": "finish", "value": None}]
+    if first["refused"] != "distance":
+        return []
+    km, out = goal["target_km"], []
+    shorter = (42.195, 21.0975, 10.0, 5.0) if goal["sport"] != "bike" else [10 * round(km * x / 10) for x in (.75, .5, .35)]
+    if (less := next((x for x in shorter if 0 < x < km * .98 and works({**calm, "target_km": x})), None)):
+        out.append({"kind": "km", "value": less})
+    for weeks in (4, 8, 12, 16, 20, 26, 34, 42, 52):
+        day = dt.date.fromisoformat(goal["date"]) + weeks * WEEK
+        left = (day - dt.date.today()).days
+        if left <= 730 and works({**calm, "date": day.isoformat(), "days_left": left}):
+            out.append({"kind": "date", "value": day.isoformat()})
+            break
+    return out
 
 
 def _parts(plan: dict[str, Any], f: dict[str, Any]) -> list[Any]:

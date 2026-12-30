@@ -6,7 +6,7 @@ import unittest
 
 from tests.base import Case, Day, config, real_date
 
-from app import athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions
+from app import main, athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -230,6 +230,33 @@ class Person(Case):
         self.assertEqual(level(42.195, 18, goal=4.5 * 3600), "easy")
         self.assertIn(level(42.195, 18, goal=3.4 * 3600), ("ok", "tight"))
         self.assertEqual(level(42.195, 3), "early")
+
+    def test_out_of_reach_is_refused(self) -> None:
+        """Too fast or too early gets no plan, but an offer that is accepted."""
+        self.train(16)
+        self.fast((30, 10, 42), (60, 5, 20))
+        for km_, weeks, goal, why in ((42.195, 12, 2.5 * 3600, "time"), (10, 12, 33 * 60, "time"), (42.195, 18, 3.4 * 3600, None), (42.195, 18, 4.5 * 3600, None), (10, 12, None, None)):
+            p = self.plan(km_, weeks, goal=goal)
+            self.assertEqual(p["recommendation"]["refused"], why, (km_, goal))
+            self.assertEqual(bool(p["offers"]), bool(why))
+            for o in p["offers"]:
+                again = self.plan(km_, weeks, goal=o["value"])
+                self.assertIsNone(again["recommendation"]["refused"], o)
+
+    def test_from_zero_to_marathon_is_refused(self) -> None:
+        none = {s: {"n": 0, "load": 0, "long": 0} for s in ("run", "bike", "swim")}
+        p = self.plan(42.195, 5, known=none, nonstop=1)
+        self.assertEqual(p["recommendation"]["refused"], "distance")
+        self.assertEqual([o["kind"] for o in p["offers"]], ["km", "date"])
+        self.assertNotEqual(self.plan(p["offers"][0]["value"], 5, known=none, nonstop=1)["recommendation"]["level"], "early")
+        self.assertIsNone(self.plan(5, 12, known=none, nonstop=1)["recommendation"]["refused"])
+        body = lambda km_, weeks: main.EventIn(name="Race", date=(Day.now + dt.timedelta(weeks=weeks, days=-1)).isoformat(), sport="run", target_distance_km=km_,
+                                               config={"profile": {"known": none, "nonstop": 1}})
+        with self.assertRaises(main.HTTPException) as no:
+            main.create_event(body(42.195, 5))
+        self.assertEqual(no.exception.status_code, 400)
+        self.assertEqual(db.get_events(), [])
+        self.assertTrue(main.create_event(body(5, 12))["id"])
 
     def test_no_training_at_wish_pace(self) -> None:
         self.train(16)
