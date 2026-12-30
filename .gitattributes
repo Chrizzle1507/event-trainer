@@ -1,0 +1,2 @@
+# a Mac cannot run the script with Windows line endings
+*.command text eol=lf

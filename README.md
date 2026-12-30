@@ -45,18 +45,21 @@ All training data in these pictures is made up.
 2. Double-click `start.bat`. The first start creates a virtual environment and installs the
    packages, which takes a minute or two. Your browser then opens <http://127.0.0.1:8771>.
 
-### macOS and Linux
+### macOS
 
-```bash
-git clone https://github.com/Chrizzle1507/event-trainer.git
-cd event-trainer
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8771
-```
+1. Install Python 3.12 or newer from <https://www.python.org>, then download the repository and unzip it.
+2. Double-click `start.command`. The first start creates a virtual environment and installs the
+   packages, which takes a minute or two. Your browser then opens <http://127.0.0.1:8771>.
 
-Then open <http://127.0.0.1:8771>. The app is developed on Windows. macOS and Linux should
-work but have not been tested.
+macOS may block the file at first because it comes from the internet. If so, open **System Settings,
+Privacy & Security** and choose **Open Anyway**.
+
+### Linux
+
+Run `bash start.command` in the folder of the app.
+
+The app is developed on Windows. macOS and Linux should work but have not been tested on a real machine.
+If something breaks, please open an issue.
 
 ## First steps
 
