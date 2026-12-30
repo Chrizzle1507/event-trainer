@@ -99,7 +99,8 @@ def localize(x: Any, lang: str) -> Any:
 # ---------- texts that were stored ----------
 # A session you picked by hand is saved with its title, in whatever language the page had.
 
-RENAMED = {"Strength (big)": "Full-body strength", "Strength (small)": "Core strength"}     # titles of version 1.0
+RENAMED = {"Strength (big)": "Full-body strength", "Kraft groß": "Full-body strength",       # titles of older versions
+           "Strength (small)": "Core strength", "Kraft klein": "Core strength"}
 
 
 @functools.lru_cache(maxsize=None)

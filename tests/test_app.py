@@ -69,10 +69,10 @@ class Web(Case):
 
 class Translation(unittest.TestCase):
     def test_stored_strength_titles(self) -> None:
-        for title, now, german, size in (("Strength (big)", "Full-body strength", "Kraft groß", "big"), ("Kraft groß", "Full-body strength", "Kraft groß", "big"),
-                                         ("Strength (small)", "Core strength", "Kraft klein", "small"), ("Kraft klein", "Core strength", "Kraft klein", "small")):
-            found = i18n.canon(title)
-            self.assertEqual((i18n.localize(found, "en"), i18n.localize(found, "de"), workouts._size(found)), (now, german, size))
+        for titles, now in ((("Strength (big)", "Kraft groß", "Full-body strength", "Ganzkörperkraft"), ("Full-body strength", "Ganzkörperkraft", "big")),
+                            (("Strength (small)", "Kraft klein", "Core strength", "Rumpfkraft"), ("Core strength", "Rumpfkraft", "small"))):
+            for found in map(i18n.canon, titles):
+                self.assertEqual((i18n.localize(found, "en"), i18n.localize(found, "de"), workouts._size(found)), now)
 
     def test_german_is_complete(self) -> None:
         catalog = json.loads((ROOT / "app/locales/de.json").read_text(encoding="utf-8"))
