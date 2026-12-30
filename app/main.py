@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import analytics, db, garmin_sync, planner, suggestions
+from . import insights as training_insights
 
 BASE = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Garmin Event Trainer")
@@ -272,9 +273,28 @@ def zone_activities(zone: int) -> list[dict[str, Any]]:
 @app.get("/api/insights")
 @cached
 def insights() -> dict[str, Any]:
-    return {"efficiency": analytics.efficiency_trend(),
-            "zones": analytics.zone_distribution(),
+    return {"zones": analytics.zone_distribution(),
             "heat": analytics.heat_impact()}
+
+
+@app.get("/api/overview")
+@cached
+def analysis_overview() -> dict[str, Any]:
+    return training_insights.overview()
+
+
+@app.get("/api/run-analysis")
+@cached
+def run_analysis() -> dict[str, Any]:
+    pace = training_insights.pace_at_pulse()
+    return {"pace": pace, "compare": training_insights.run_compare(pulse=pace.get("pulse")),
+            "long": training_insights.long_runs(), "heat": analytics.heat_impact()}
+
+
+@app.get("/api/power-curve")
+@cached
+def power_curve() -> dict[str, Any]:
+    return training_insights.power_curve()
 
 
 @app.get("/api/suggestion")
@@ -531,7 +551,9 @@ def _warm_up() -> None:
         for ev in db.get_events():
             if ev["date"] >= dt.date.today().isoformat():
                 plan_overview(event_id=ev["id"])
+        analysis_overview()
         insights()
+        run_analysis()
         predictions(sport="run")
         bests(sport="run")
         routes(sport="all", weeks=0)

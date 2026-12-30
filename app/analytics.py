@@ -781,9 +781,9 @@ def form_curve(days: int = 120) -> dict[str, Any]:
     d = max(first or start, start)
     while d <= today:
         load = daily.get(d, 0.0)
-        tsb = ctl - atl
         ctl += (load - ctl) / 42.0
         atl += (load - atl) / 7.0
+        tsb = ctl - atl            # same day as the number shown above the chart
         if d >= today - dt.timedelta(days=days):
             labels.append(d.isoformat())
             ctl_s.append(round(ctl, 1)); atl_s.append(round(atl, 1)); tsb_s.append(round(tsb, 1))
@@ -805,36 +805,6 @@ def form_curve(days: int = 120) -> dict[str, Any]:
 
 
 # ---------- deeper insights ----------
-
-def efficiency_trend(weeks: int = 12) -> dict[str, Any]:
-    """Aerobic efficiency: meters per heartbeat, weekly — rising = fitter."""
-    today = dt.date.today()
-    start = _iso_week_start(today) - dt.timedelta(weeks=weeks - 1)
-    by_week: dict[dt.date, list[float]] = defaultdict(list)
-    for a in db.get_activities("run", since=start.isoformat()):
-        d = _parse_dt(a.get("start_time"))
-        hr = a.get("avg_hr") or 0
-        dist = a.get("distance_m") or 0
-        dur = a.get("duration_s") or 0
-        if not d or hr < 80 or dist < 2000 or dur < 300:
-            continue
-        speed_m_min = dist / (dur / 60.0)
-        ef = speed_m_min / hr  # meters per minute per bpm
-        by_week[_iso_week_start(d)].append(ef)
-    labels, vals = [], []
-    wk = start
-    while wk <= _iso_week_start(today):
-        labels.append(f"KW {wk.isocalendar()[1]}")
-        v = by_week.get(wk)
-        vals.append(round(sum(v) / len(v), 2) if v else None)
-        wk += dt.timedelta(weeks=1)
-    present = [v for v in vals if v is not None]
-    direction = None
-    if len(present) >= 3:
-        direction = "steigend" if present[-1] > present[0] else "fallend"
-    return {"labels": labels, "values": vals, "direction": direction,
-            "unit": "m/min pro Schlag"}
-
 
 def heat_impact(months: int = 18) -> dict[str, Any]:
     """How temperature affects running — avg pace & HR per temperature band."""
@@ -872,7 +842,10 @@ def heat_impact(months: int = 18) -> dict[str, Any]:
                     "hr": round(sum(b["hr"]) / len(b["hr"])) if b["hr"] else None})
     if len(out) < 2:
         return {"available": False}
-    cool = out[0]; hot = out[-1]
+    solid = [b for b in out if b["count"] >= 3]      # one hot run is no pattern
+    if len(solid) < 2:
+        return {"available": True, "bands": out, "verdict": None}
+    cool = solid[0]; hot = solid[-1]
     dp = hot["pace_s"] - cool["pace_s"]  # seconds/km slower when hot
     verdict = None
     if dp > 8:
@@ -880,6 +853,22 @@ def heat_impact(months: int = 18) -> dict[str, Any]:
         verdict = (f"Bei {hot['label']} läufst du im Schnitt <b>{_fmt_pace(dp)} /km langsamer</b> "
                    f"(~{pct} %) als bei {cool['label']}.")
     return {"available": True, "bands": out, "verdict": verdict}
+
+
+def _zones_too_low() -> tuple[int, int, str] | None:
+    """(usual pulse, race pulse, km of that race effort) when the usual pulse is clearly easy
+    compared with the hardest long effort of the last year, else None."""
+    since = (dt.date.today() - dt.timedelta(days=365)).isoformat()
+    runs = [a for a in db.get_activities("run", since=since)
+            if (a.get("avg_hr") or 0) > 80 and (a.get("duration_s") or 0) >= 1200]
+    hard = [a for a in runs if a["duration_s"] >= 2400]
+    if len(runs) < 8 or not hard:
+        return None
+    pulses = sorted(a["avg_hr"] for a in runs)
+    usual, top = pulses[len(pulses) // 2], max(hard, key=lambda a: a["avg_hr"])
+    if usual / top["avg_hr"] > 0.85:
+        return None
+    return round(usual), round(top["avg_hr"]), f"{(top.get('distance_m') or 0) / 1000:.0f}"
 
 
 def zone_distribution(weeks: int = 8) -> dict[str, Any]:
@@ -923,6 +912,14 @@ def zone_distribution(weeks: int = 8) -> dict[str, Any]:
         model, verdict = "gemischt", (
             "Bisher ist kein klares Muster zu sehen. Je näher das Rennen kommt, desto mehr "
             "sollte sich auf locker und hart verteilen und weniger auf den mittleren Bereich.")
+
+    # Garmin's default zones follow the maximum pulse. If normal easy runs land in zone 3
+    # although they are far below the athlete's race pulse, the zones are off, not the runs.
+    if mid >= 35 and (z := _zones_too_low()):
+        model, verdict = "zonen", (
+            f"Deine Pulszonen in Garmin sind vermutlich zu niedrig eingestellt. Lockere Läufe bei Puls {z[0]} "
+            f"landen in Zone 3, dabei bist du {z[2]} km schon mit Puls {z[1]} im Schnitt gelaufen. "
+            "Prüf die Zonen in Garmin Connect, sonst sehen lockere Läufe hier zu hart aus.")
 
     return {"available": True, "pct": pct, "easy": easy, "mid": mid, "hard": hard,
             "hours": round(total / 3600, 1), "model": model, "verdict": verdict,

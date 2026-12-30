@@ -187,6 +187,20 @@ th.sortable { cursor: pointer; user-select: none; } th.sortable:hover { color: v
 .act-name { display: flex; align-items: center; gap: 10px; } .act-name .ic { width: 19px; height: 19px; }
 #actMore { margin-top: 14px; }
 .rows { display: flex; flex-direction: column; }
+/* analysis: overview, long runs */
+.ov-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.ov-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 22px 24px 24px; background: var(--panel); border-radius: var(--r); box-shadow: var(--sc-e1); }
+.ov-card:hover { box-shadow: var(--sc-e2); } .ov-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ov-k { color: var(--muted); font-size: .92rem; } .ov-t { max-width: 46ch; }
+.ov-h { display: flex; align-items: center; gap: 10px; font-size: 1.55rem; font-weight: 700; font-stretch: 112%; letter-spacing: -.02em; line-height: 1.15; }
+.ov-h i { font-style: normal; font-size: .95rem; letter-spacing: 0; } .ov-h.up i { color: var(--ok); } .ov-h.down i { color: var(--warn); } .ov-h.flat i { color: #a4aebb; font-size: .8rem; }
+.ov-focus { box-shadow: inset 4px 0 0 var(--accent), var(--sc-e1); } .ov-focus p { max-width: 70ch; }
+.ov-race { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 10px; } .ov-race div { display: flex; flex-direction: column; gap: 2px; font-size: .92rem; }
+.ov-race b { font-size: 1.7rem; font-weight: 700; font-stretch: 112%; letter-spacing: -.02em; line-height: 1.2; }
+.drift { display: flex; align-items: center; gap: 14px; } .drift i { display: block; width: 160px; height: 8px; border-radius: 4px; background: var(--fill); overflow: hidden; position: relative; }
+.drift i::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #8e98a5; } .drift u { display: block; height: 100%; background: var(--ok); } .drift.warn u { background: var(--warn); }
+.drift b { min-width: 6.4em; text-align: right; font-weight: 640; font-variant-numeric: tabular-nums; } .drift.warn b { color: var(--warn); }
+td.good { color: var(--ok); } td.bad { color: var(--warn); }
 .row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
 .rows .row:first-child { border-top: 0; }
 button.row { cursor: pointer; } button.row:hover { background: var(--fill); } button.row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -325,6 +339,11 @@ button.row { cursor: pointer; } button.row:hover { background: var(--fill); } bu
   .terminus { min-height: 340px; } .terminus .cap { margin: 12px; padding: 14px 18px; }
   .modal { padding: 0; align-items: flex-end; } .modal-card { border-radius: 18px 18px 0 0; padding: 22px 18px calc(24px + env(safe-area-inset-bottom)); max-height: 92dvh; overflow-y: auto; }
   .scale-row { grid-template-columns: 1fr 1fr; }
+  .ov-cards { grid-template-columns: 1fr; gap: 10px; } .ov-card { padding: 16px 18px 18px; } .ov-h { font-size: 1.3rem; }
+  .ov-race { grid-template-columns: 1fr; gap: 14px; } .ov-race b { font-size: 1.35rem; }
+  .drift { gap: 10px; } .drift i { width: 56px; } .drift b { min-width: 5.6em; font-size: .92rem; }
+  #compareBox .delta { white-space: normal; } #compareBox td, #compareBox th { padding-inline: 3px; } #compareBox th { white-space: normal; }
+  #compareBox table, #curveBox table { font-size: .86rem; } #compareBox th, #curveBox th { font-size: .78rem; }
   .sec-head { position: relative; } .menu { position: static; } .menu-pop { right: auto; left: 0; }
   #map { height: calc(100dvh - 270px); }
 }

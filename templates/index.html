@@ -8,8 +8,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=39" />
-  <link rel="stylesheet" href="/static/style.css?v=39" />
+  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=40" />
+  <link rel="stylesheet" href="/static/style.css?v=40" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -37,7 +37,7 @@
 
 <header class="top">
   <a class="brand" href="/" aria-label="Event TRAINer, Startseite">
-    <img src="/static/loco.svg?v=39" alt="" width="822" height="480" />
+    <img src="/static/loco.svg?v=40" alt="" width="822" height="480" />
     <span>Event <b>TRAIN</b>er</span>
   </a>
   <nav class="tabs" aria-label="Bereiche">
@@ -59,7 +59,7 @@
       Noch keine Trainingsdaten. Verbinde zuerst dein Garmin-Konto in den Einstellungen.
     </div>
     <div class="today" data-sc-act="flow">
-      <div class="today-photo"><img src="/static/foto-start.jpg?v=39" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
+      <div class="today-photo"><img src="/static/foto-start.jpg?v=40" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
       <div id="todayBox" class="today-body"></div>
     </div>
     <div id="hintBox"></div>
@@ -144,28 +144,64 @@
   <!-- ANALYSE -->
   <section id="analyse" class="tab">
     <div class="seg big" id="anaView">
-      <button data-v="form" class="active">Form</button>
-      <button data-v="volume">Umfang</button>
-      <button data-v="race">Rennzeiten</button>
-      <button data-v="zones">Intensität</button>
+      <button data-v="overview" class="active">Überblick</button>
+      <button data-v="run">Laufen</button>
       <button data-v="bike">Rad</button>
+      <button data-v="load">Belastung</button>
+      <button data-v="race">Rennzeiten</button>
     </div>
 
-    <div class="ana" data-ana="form">
-      <div class="stats" id="formStats"></div>
+    <div class="ana" data-ana="overview">
+      <div id="ovCards" class="ov-cards"></div>
+      <div id="ovFocus"></div>
+      <div id="ovRace"></div>
+    </div>
+
+    <div class="ana hidden" data-ana="run">
       <div class="panel">
-        <h3>Fitness, Ermüdung und Form</h3>
-        <div class="chart-box tall"><canvas id="formChart"></canvas></div>
-        <div id="formLegend"></div>
-      </div>
-      <div class="panel">
-        <h3>Tempo bei gleichem Puls</h3>
+        <h3 id="paceTitle">Tempo bei gleichem Puls</h3>
         <div class="chart-box"><canvas id="effChart"></canvas></div>
         <div id="effNote"></div>
       </div>
+      <div class="panel"><h3>Longruns: Wie stabil bleibst du?</h3><div id="longBox"></div></div>
+      <div class="panel"><h3>Lockere Läufe im Vergleich zum Vorjahr</h3><div id="compareBox"></div></div>
+      <div class="panel">
+        <div class="panel-head"><h3>Tempo bei Hitze</h3>
+          <button id="loadWeatherBtn" class="ghost sm">Temperaturen nachladen</button></div>
+        <div id="weatherMsg" class="muted"></div>
+        <div id="heatBox"></div>
+      </div>
     </div>
 
-    <div class="ana hidden" data-ana="volume">
+    <div class="ana hidden" data-ana="bike">
+      <div class="stats" id="bikeStats"></div>
+      <div class="panel">
+        <h3>Beste Leistung nach Dauer</h3>
+        <div class="chart-box"><canvas id="curveChart"></canvas></div>
+        <div id="curveBox"></div>
+      </div>
+      <div class="grid2">
+        <div class="panel"><h3>Leistung pro Woche (NP, Watt)</h3><div class="chart-box"><canvas id="bikePowerChart"></canvas></div></div>
+        <div class="panel">
+          <div class="panel-head"><h3>Leistungszonen</h3></div>
+          <div class="controls">
+            <label class="inline-label">FTP <input id="ftpInput" type="number" /> W</label>
+            <button id="ftpSave" class="ghost sm">Speichern</button>
+            <button id="ftpReset" class="ghost sm">Wert von Garmin</button>
+          </div>
+          <div id="bikeZones"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="ana hidden" data-ana="load">
+      <div class="stats" id="formStats"></div>
+      <div class="panel">
+        <h3>Form</h3>
+        <div class="chart-box tall"><canvas id="formChart"></canvas></div>
+        <div id="formLegend"></div>
+      </div>
+      <div class="panel"><h3>Fitness</h3><div class="chart-box"><canvas id="fitChart"></canvas></div></div>
       <div class="panel">
         <div class="panel-head">
           <h3>Wochenumfang</h3>
@@ -192,38 +228,12 @@
         <p class="muted">Balken antippen zeigt die Einheiten der Woche.</p>
         <div id="volumeDetail"></div>
       </div>
+      <div class="panel"><h3>Zeit in den Pulszonen</h3><div id="zoneBox"></div></div>
     </div>
 
     <div class="ana hidden" data-ana="race">
       <div class="panel"><h3>Geschätzte Rennzeiten</h3><div id="predBox"></div></div>
       <div class="panel"><h3>Bestleistungen</h3><div id="bestsBox" class="rows"></div></div>
-    </div>
-
-    <div class="ana hidden" data-ana="zones">
-      <div class="panel"><h3>Zeit in den Pulszonen</h3><div id="zoneBox"></div></div>
-      <div class="panel">
-        <div class="panel-head"><h3>Tempo bei Hitze</h3>
-          <button id="loadWeatherBtn" class="ghost sm">Temperaturen nachladen</button></div>
-        <div id="weatherMsg" class="muted"></div>
-        <div id="heatBox"></div>
-      </div>
-    </div>
-
-    <div class="ana hidden" data-ana="bike">
-      <div class="stats" id="bikeStats"></div>
-      <div class="panel">
-        <div class="panel-head"><h3>Leistungszonen</h3>
-          <div class="controls">
-            <label class="inline-label">FTP <input id="ftpInput" type="number" /> W</label>
-            <button id="ftpSave" class="ghost sm">Speichern</button>
-            <button id="ftpReset" class="ghost sm">Wert von Garmin</button>
-          </div></div>
-        <div id="bikeZones"></div>
-      </div>
-      <div class="grid2">
-        <div class="panel"><h3>Leistung pro Woche (NP, Watt)</h3><div class="chart-box"><canvas id="bikePowerChart"></canvas></div></div>
-        <div class="panel"><h3>Geschwindigkeit pro Woche (km/h)</h3><div class="chart-box"><canvas id="bikeSpeedChart"></canvas></div></div>
-      </div>
     </div>
   </section>
 
@@ -312,7 +322,7 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/vendor/scrollcraft/scrollcraft.js?v=39"></script>
-<script src="/static/app.js?v=39"></script>
+<script src="/static/vendor/scrollcraft/scrollcraft.js?v=40"></script>
+<script src="/static/app.js?v=40"></script>
 </body>
 </html>

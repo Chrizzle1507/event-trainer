@@ -2,7 +2,7 @@
 let activeTab = "dashboard";
 let allActs = [];
 let actFilter = "all", actSort = "date", actDir = -1, dashWeeks = 12, actAll = false;
-let volSport = "all", mapSportF = "all", anaView = "form", weekView = "this";
+let volSport = "all", mapSportF = "all", anaView = "overview", weekView = "this";
 const wcfg = { metric: "km", weeks: 12, stacked: true };
 let volumeChart, formChart, effChart;
 let detailCharts = [];
@@ -393,17 +393,27 @@ $$("#actTable th.sortable").forEach(th => th.onclick = () => {
 
 // ---------- analysis ----------
 async function loadAnalyse() {
+  const view = anaView;
+  $$(".ana").forEach(x => x.classList.toggle("hidden", x.dataset.ana !== view));
+  if (view === "overview") return renderOverview(await api("/api/overview"));
   try { await needChart(); } catch (e) { toast(e.message); return; }
-  $$(".ana").forEach(x => x.classList.toggle("hidden", x.dataset.ana !== anaView));
-  if (anaView === "form") {
-    const [form, ins] = await Promise.all([api("/api/form"), api("/api/insights")]);
-    renderFormChart(form); renderEfficiency(ins.efficiency);
-  } else if (anaView === "volume") renderVolume(await api(`/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`));
-  else if (anaView === "race") {
-    const [pred, bests] = await Promise.all([api("/api/predictions?sport=run"), api("/api/bests?sport=run")]);
-    renderPredictions(pred); renderBests(bests);
-  } else if (anaView === "zones") { const ins = await api("/api/insights"); renderZones(ins.zones); renderHeat(ins.heat); }
-  else renderBike(await api("/api/bike"));
+  const get = (...urls) => Promise.all(urls.map(u => api(u)));
+  if (view === "run") { const [r] = await get("/api/run-analysis"); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
+  else if (view === "bike") { const [b, c] = await get("/api/bike", "/api/power-curve"); renderBike(b); renderCurve(c); }
+  else if (view === "load") {
+    const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
+    renderFormChart(f); renderZones(ins.zones); renderVolume(vol);
+  } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
+}
+function showAna(v) { $(`#anaView [data-v=${v}]`).click(); scrollTo({ top: 0 }); }
+const DIR = { up: ["▲", "besser"], down: ["▼", "schlechter"], flat: ["●", "gleich"] };
+function renderOverview(o) {
+  $("#ovCards").innerHTML = o.cards.map(c => `<button class="ov-card" onclick="showAna('${c.view}')"><span class="ov-k">${c.title}</span>
+      <span class="ov-h ${c.dir}"><i role="img" aria-label="${DIR[c.dir][1]}">${DIR[c.dir][0]}</i>${c.head}</span><span class="ov-t">${c.text}</span></button>`).join("")
+    || `<div class="panel"><p class="muted">Noch nicht genug Daten. Nach ein paar Wochen Training steht hier, was besser und was schlechter wird.</p></div>`;
+  $("#ovFocus").innerHTML = o.focus ? `<div class="panel ov-focus"><h3>Worauf du achten kannst</h3><p>${o.focus}</p></div>` : "";
+  const r = o.race;
+  $("#ovRace").innerHTML = r.available ? `<div class="panel"><h3>${esc(r.name)}, noch ${r.weeks} Wochen</h3><div class="ov-race">${r.items.map(i => `<div><span class="muted">${i.k}</span><b>${i.v}</b><span class="muted">${i.s}</span></div>`).join("")}</div></div>` : "";
 }
 segInit("#anaView", "v", v => { anaView = v; $(`#anaView [data-v=${v}]`).scrollIntoView({ block: "nearest", inline: "center" }); loadAnalyse(); });
 $("#loadWeatherBtn").onclick = async () => {
@@ -427,12 +437,27 @@ function renderHeat(h) {
 const AX = { color: "#565e6b" }, GRID = { color: "#e6e9ed" }, NOBORDER = { display: false };
 const lineScales = (n = 8) => ({ x: { ticks: { ...AX, autoSkip: true, maxTicksLimit: n, maxRotation: 0 }, grid: { display: false }, border: NOBORDER }, y: { ticks: { ...AX, maxTicksLimit: 5 }, grid: GRID, border: NOBORDER } });
 const simpleLine = (id, labels, data, color) => new Chart($("#" + id), { type: "line",
-  data: { labels, datasets: [{ data, borderColor: color, borderWidth: 2, tension: .25, spanGaps: true, pointRadius: 2.5, pointBackgroundColor: color, pointHoverRadius: 5 }] },
+  data: { labels, datasets: [{ data, borderColor: color, borderWidth: 2, tension: .25, spanGaps: true, cubicInterpolationMode: "monotone", pointRadius: 2.5, pointBackgroundColor: color, pointHoverRadius: 5 }] },
   options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false } }, scales: lineScales() } });
 // intensity ramp Z1..Z5: one hue, light → dark
 const ZC = ["#efa0a1", "#e5696c", "#d3131b", "#9d0d14", "#62070b"];
 
-let bikeSpeedChart, bikePowerChart;
+let bikePowerChart, curveChart, fitChart;
+function renderCurve(c) {
+  curveChart?.destroy(); curveChart = null;
+  $("#curveChart").parentElement.classList.toggle("hidden", !c.available);
+  if (!c.available) { $("#curveBox").innerHTML = `<p class="muted">Dafür fehlen Fahrten mit Leistungsmesser aus den letzten 90 Tagen.</p>`; return; }
+  const ds = (label, data, color, w) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: w, pointRadius: 4 });
+  const opt = lineScales(); Object.assign(opt.y, { type: "logarithmic", min: 100, max: 1600 });   // sprint and hour in one picture
+  opt.y.ticks = { ...AX, autoSkip: false, callback: v => [100, 200, 400, 800, 1600].includes(v) ? v : null }; opt.y.afterBuildTicks = a => { a.ticks = [100, 200, 400, 800].map(value => ({ value })); };
+  const all = [...c.now, ...c.before].filter(Boolean); opt.y.max = Math.max(...all) * 1.15; opt.y.min = Math.min(100, ...all);
+  curveChart = new Chart($("#curveChart"), { type: "line", data: { labels: c.labels, datasets: [ds("Letzte 90 Tage", c.now, SPORT_COLOR.bike, 3), ds("90 Tage davor", c.before, "#a4aebb", 2)] },
+    options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: x => `${x.dataset.label}: ${x.parsed.y} W` } } }, scales: opt } });
+  const w = v => v ? `${v} W` : "–";
+  $("#curveBox").innerHTML = `<table><thead><tr><th>Dauer</th><th class="num">Letzte 90 Tage</th><th class="num">Davor</th><th class="num">Vor einem Jahr</th></tr></thead><tbody>
+    ${c.labels.map((l, i) => `<tr><td>${l}</td><td class="num"><b>${w(c.now[i])}</b></td><td class="num">${w(c.before[i])}</td><td class="num muted">${w(c.year[i])}</td></tr>`).join("")}</tbody></table>
+    <p class="muted" style="margin-top:12px">Das sind Bestwerte aus normalen Fahrten. Ohne harte Einheit über genau diese Dauer fällt der Wert niedriger aus, als du könntest.</p>`;
+}
 function renderBike(b) {
   $("#ftpInput").value = b.ftp || "";
   const st = b.stats;
@@ -444,8 +469,7 @@ function renderBike(b) {
   ].join("");
   $("#bikeZones").innerHTML = b.zones.length ? `<table><tbody>${b.zones.map(z => `<tr><td>${z.name}</td><td class="num"><b>${z.lo}–${z.hi}</b> W</td></tr>`).join("")}</tbody></table>`
     : `<p class="muted">Trag oben deine FTP ein, dann erscheinen hier die Zonen.</p>`;
-  bikeSpeedChart?.destroy(); bikePowerChart?.destroy();
-  bikeSpeedChart = simpleLine("bikeSpeedChart", b.labels, b.speed, SPORT_COLOR.bike);
+  bikePowerChart?.destroy();
   bikePowerChart = simpleLine("bikePowerChart", b.labels, b.power, SPORT_COLOR.bike);
 }
 const setFtp = async v => { await api("/api/ftp", { method: "POST", body: JSON.stringify({ value: v }) }); loadAnalyse(); loadDashboard(); };
@@ -489,22 +513,63 @@ const FORM_EXPLAIN = `<details class="explain"><summary>Was bedeuten die Werte?<
   <p>Jede Einheit erzeugt eine Trainingslast (Garmin Training Load, sonst Dauer mal Intensität).</p>
   <p><b>Fitness</b> ist der Schnitt deiner Last über 42 Tage und ändert sich langsam. <b>Ermüdung</b> ist der Schnitt über 7 Tage.</p>
   <p><b>Form</b> ist Fitness minus Ermüdung. Vor einem Rennen soll sie im Plus sein, im Aufbau sind −10 bis −25 normal.</p></div></details>`;
+// named areas behind the curve, so a value explains itself (limits as in form_curve)
+const FORM_BANDS = [[8, Infinity, "#e3f4ee", "Frisch"], [-10, 8, "#f4f6f8", "Ausgeglichen"], [-25, -10, "#fdf1e3", "Im Aufbau"], [-Infinity, -25, "#fbe5e5", "Stark ermüdet"]];
+const formBands = { id: "formBands", beforeDatasetsDraw({ ctx, chartArea: a, scales: { y } }) {
+  ctx.save();
+  FORM_BANDS.forEach(([lo, hi, fill]) => {
+    const top = Math.max(a.top, y.getPixelForValue(Math.min(hi, y.max))), bot = Math.min(a.bottom, y.getPixelForValue(Math.max(lo, y.min)));
+    if (bot - top < 1) return;
+    ctx.fillStyle = fill; ctx.fillRect(a.left, top, a.width, bot - top);
+  });
+  ctx.restore();
+}, afterDatasetsDraw({ ctx, chartArea: a, scales: { y } }) {      // names on top of the curve, on their own ground
+  ctx.save(); ctx.font = "600 12px Archivo, system-ui, sans-serif"; ctx.textBaseline = "top";
+  FORM_BANDS.forEach(([lo, hi, fill, name]) => {
+    const top = Math.max(a.top, y.getPixelForValue(Math.min(hi, y.max))), bot = Math.min(a.bottom, y.getPixelForValue(Math.max(lo, y.min)));
+    if (bot - top < 20) return;
+    ctx.fillStyle = fill; ctx.fillRect(a.left + 2, top + 2, ctx.measureText(name).width + 12, 17);
+    ctx.fillStyle = "#565e6b"; ctx.fillText(name, a.left + 8, top + 5);
+  });
+  ctx.restore();
+} };
 function renderFormChart(f) {
-  formChart?.destroy();
+  formChart?.destroy(); fitChart?.destroy(); formChart = fitChart = null;
   if (!f.available) { $("#formLegend").innerHTML = `<p class="muted">Noch nicht genug Daten.</p>`; $("#formStats").innerHTML = ""; return; }
-  $("#formStats").innerHTML = stat("Fitness", de(f.fitness), "Schnitt über 42 Tage") + stat("Ermüdung", de(f.fatigue), "Schnitt über 7 Tage") + stat("Form", signed(f.form), f.message);
-  const ds = (label, data, color, extra = {}) => ({ label, data, borderColor: color, backgroundColor: color, tension: .3, pointRadius: 0, pointHoverRadius: 4, borderWidth: 2, ...extra });
-  formChart = new Chart($("#formChart"), { type: "line", data: { labels: f.labels.map(fmtDateShort),
-    datasets: [ds("Fitness", f.ctl, "#257de0"), ds("Ermüdung", f.atl, "#f47230"), ds("Form", f.tsb, "#00a383", { borderDash: [6, 4] })] },
-    options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" } }, scales: lineScales(10) } });
+  $("#formStats").innerHTML = stat("Form", signed(f.form), f.message) + stat("Fitness", de(f.fitness), "Schnitt über 42 Tage") + stat("Ermüdung", de(f.fatigue), "Schnitt über 7 Tage");
+  const line = (id, data, color, name, extra = {}, plugins = []) => { const sc2 = lineScales(10); Object.assign(sc2.y, extra);
+    return new Chart($(id), { type: "line", plugins, data: { labels: f.labels.map(fmtDateShort), datasets: [{ label: name, data, borderColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: color }] },
+      options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${name}: ${de(c.parsed.y)}` } } }, scales: sc2 } }); };
+  formChart = line("#formChart", f.tsb, "#14161c", "Form", { grid: { display: false }, suggestedMin: -30, suggestedMax: 15 }, [formBands]);
+  fitChart = line("#fitChart", f.ctl, "#257de0", "Fitness", { beginAtZero: true });
   $("#formLegend").innerHTML = FORM_EXPLAIN;
 }
-function renderEfficiency(e) {
-  effChart?.destroy();
-  effChart = simpleLine("effChart", e.labels, e.values, SPORT_COLOR.run);
-  $("#effNote").innerHTML = `<p>${e.direction ? (e.direction === "steigend" ? "Steigt: Du läufst bei gleichem Puls schneller als vorher." : "Fällt: Du läufst bei gleichem Puls etwas langsamer als vorher.") : "Für einen Trend fehlen noch Läufe."}</p>
-    <details class="explain"><summary>Wie wird das gerechnet?</summary><div class="explain-body"><p>Meter pro Minute, geteilt durch den Puls, gemittelt pro Woche über deine Läufe.
-      Hitze, Müdigkeit und viele harte Einheiten drücken den Wert, einzelne Wochen schwanken deshalb.</p></div></details>`;
+function renderPace(e) {
+  effChart?.destroy(); effChart = null;
+  $("#effChart").parentElement.classList.toggle("hidden", !e.available);
+  if (!e.available) { $("#effNote").innerHTML = `<p class="muted">Dafür fehlen noch lockere Läufe mit Puls.</p>`; return; }
+  $("#paceTitle").textContent = `Lockeres Tempo bei Puls ${e.pulse}`;
+  effChart = simpleLine("effChart", e.labels.map(fmtDateShort), e.values, SPORT_COLOR.run);
+  const o = effChart.options; o.scales.y.reverse = true; o.scales.y.ticks.callback = v => fmtPaceS(v); o.scales.y.ticks.stepSize = 15;
+  o.plugins.tooltip.callbacks = { title: c => `Woche ab ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; effChart.update();
+  const t = e.trend, word = t && { up: "Du bist schneller geworden", down: "Du bist langsamer geworden", flat: "Das ist etwa gleich geblieben" }[t.dir];
+  $("#effNote").innerHTML = `<p>${t ? `${word}: ${t.now} /km in den letzten vier Wochen, ${t.before} /km in den acht Wochen davor.` : "Für einen Trend fehlen noch lockere Läufe."}</p>
+    <details class="explain"><summary>Wie wird das gerechnet?</summary><div class="explain-body"><p>Es zählen nur lockere Läufe. Ihr Tempo wird auf Puls ${e.pulse} umgerechnet, deinen üblichen Puls dabei. Weiter oben heißt schneller.
+      Hitze und müde Beine drücken den Wert, deshalb zählt der Verlauf über Wochen und nicht der einzelne Punkt.</p></div></details>`;
+}
+function renderLongRuns(l) {
+  $("#longBox").innerHTML = l.available ? `<p>So viel Tempo hast du in der zweiten Hälfte bei gleichem Puls verloren. Unter ${l.steady} % gilt als stabil.</p>
+    <div class="rows">${l.rows.map(r => { const v = Math.max(0, r.drift), ok = v < l.steady;
+      return `<button class="row long-row" onclick="openDetail(${r.id})"><span class="grow"><b>${de(r.km)} km</b><br><span class="muted">${fmtDate(r.date)}, ${r.pace} /km${r.hr ? `, Puls ${r.hr}` : ""}</span></span>
+        <span class="drift ${ok ? "ok" : "warn"}"><i><u style="width:${Math.min(100, v * 10)}%"></u></i><b>${v < .5 ? "kein Verlust" : `${de(v.toFixed(1))} %`}</b></span></button>`; }).join("")}</div>
+    <details class="explain"><summary>Wie wird das gerechnet?</summary><div class="explain-body"><p>Meter pro Herzschlag in der ersten und zweiten Hälfte. Die ersten 10 Minuten und Pausen zählen nicht mit. Läufe ab 75 min und 12 km aus den letzten 12 Monaten.</p></div></details>`
+    : `<p class="muted">Dafür fehlen Läufe ab 75 min mit Pulsverlauf.</p>`;
+}
+function renderCompare(c) {
+  $("#compareBox").innerHTML = c.available ? `<table><thead><tr><th></th><th class="num">Letzte ${c.days} Tage</th><th class="num">Vor einem Jahr</th><th class="num">Unterschied</th></tr></thead><tbody>
+    ${c.rows.map(r => `<tr><td>${r.label}</td><td class="num"><b>${r.now}</b></td><td class="num">${r.then}</td><td class="num delta ${r.good === true ? "good" : r.good === false ? "bad" : "muted"}">${r.delta}</td></tr>`).join("")}</tbody></table>
+    <p class="muted" style="margin-top:12px">${c.runs[0]} lockere Läufe gegen ${c.runs[1]} im gleichen Zeitraum des Vorjahres.</p>`
+    : `<p class="muted">Dafür braucht es mindestens fünf lockere Läufe in beiden Zeiträumen.</p>`;
 }
 function renderZones(z) {
   const box = $("#zoneBox");
@@ -558,7 +623,7 @@ function renderBests(bests) {
 // ---------- karte ----------
 function ensureMap() {
   if (map) return;
-  map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([48.13, 11.55], 11);
+  map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([51.2, 10.4], 6);
   // CARTO basemaps now require an API key (tiles render "API KEY REQUIRED") →
   // keyless OpenStreetMap tiles, desaturated via CSS (.leaflet-tile-pane) so the
   // colourful heatmap keeps its contrast
@@ -879,8 +944,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=39" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=39" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=40" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=40" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {
