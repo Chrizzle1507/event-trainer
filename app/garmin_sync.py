@@ -480,6 +480,17 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
     m30 = _re.search(r"(\d+)×(\d+)×\((\d+) s[^/]*/\s*(\d+) s", text)            # sets×reps×(work/rest s)
     mou = _re.search(r"(\d+)×(\d+) min \((\d+) min über.*?/\s*(\d+) min unter", text)   # over-unders
     mrep = _re.search(r"(\d+)×(\d+) min", text)                                 # N×M min
+    # cadence + sprints + sweetspot: three blocks in one session, each with its own rest
+    mcad = _re.search(r"(\d+)×(\d+) min TF .*?\((\d+) min locker\).*?(\d+)×(\d+) s Antritte.*?\((\d+) s locker\)"
+                      r".*?(\d+)×(\d+) min Sweetspot.*?\((\d+) min locker\)", text)
+    if mcad:
+        n1, m1, r1, n2, s2, r2, n3, m3, r3 = (int(x) for x in mcad.groups())
+        steps += [
+            create_repeat_group(n1, [create_interval_step(m1 * 60, 1), create_recovery_step(r1 * 60, 2)], 2),
+            create_repeat_group(n2, [w_target(create_interval_step(s2, 1), 0), create_recovery_step(r2, 2)], 3),
+            create_repeat_group(n3, [w_target(create_interval_step(m3 * 60, 1), 1), create_recovery_step(r3 * 60, 2)], 4),
+            create_cooldown_step(10 * 60, 5)]
+        return steps
     if m30:
         sets, reps, ws, rs = (int(x) for x in m30.groups())
         sr = _re.search(r"(\d+) min zw", text)

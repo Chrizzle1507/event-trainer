@@ -207,6 +207,10 @@ def route_count() -> int:
 
 # ---------- series (per-activity time-series) ----------
 
+# best splits per activity (filled by analytics.best_efforts), dropped when a series changes
+split_cache: dict[int, dict[str, float]] = {}
+
+
 def get_series(activity_id: int) -> dict | None:
     with get_conn() as conn:
         row = conn.execute("SELECT data FROM series WHERE activity_id = ?", (activity_id,)).fetchone()
@@ -220,6 +224,7 @@ def set_series(activity_id: int, data: dict) -> None:
             "ON CONFLICT(activity_id) DO UPDATE SET data=excluded.data",
             (activity_id, json.dumps(data)),
         )
+    split_cache.pop(activity_id, None)
 
 
 # ---------- weather (per-activity temperature) ----------

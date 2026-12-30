@@ -357,6 +357,8 @@ def _long_km_rel(long_sport: str, race: float, rel: float) -> int:
 
 
 # Phase-specific key workout titles (so weeks differ in intensity type, not just volume).
+RACE_NAME = {21.0975: "einen Halbmarathon", 42.195: "einen Marathon"}
+
 KEY_TITLE = {
     ("run", "Base"): "Tempolauf / Fahrtspiel", ("run", "Build"): "Schwellen-Intervalle",
     ("run", "Peak"): "VO₂max-Intervalle", ("run", "Taper"): "Kurze Schärfe",
@@ -676,7 +678,7 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
                 ("Rad – Sweetspot", "~70 min", "~32 km", f"15 min ein · {r}×12 min Sweetspot{w(.88, .93)} (4 min locker) · aus."),
                 ("Rad – Tempo-Blöcke", "~70 min", "~32 km", f"15 min ein · 2×{15 + 5 * (r - 3)} min Tempo{w(.76, .87)} (5 min locker) · aus."),
                 ("Rad – Over-Unders", "~65 min", "~30 km", f"15 min ein · {r}×6 min (2 min über{w(1.0, 1.05)} / 1 min unter{w(.88, .92)}) · aus."),
-                ("Rad – Trittfrequenz + Antritte", "~60 min", "~26 km", f"5×1 min TF 110+ · dann 6×15 s Antritte{w(1.2, 1.6)} · 2×10 min Sweetspot{w(.88, .93)}."),
+                ("Rad – Trittfrequenz + Antritte", "~65 min", "~28 km", f"10 min ein · 5×1 min TF 110+ (1 min locker) · 6×15 s Antritte{w(1.2, 1.6)} (75 s locker) · 2×10 min Sweetspot{w(.88, .93)} (4 min locker) · aus."),
             ])
         if phase == "Build":
             r = _lerp(rel, 4, 6)
@@ -1134,9 +1136,9 @@ def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
     if kind in ("quality", "opener"):
         if hard_min >= 8:
             return {"ok": True, "short": "Reiz gesetzt",
-                    "text": f"Harte Einheit geplant: {hard_min} min in Zone 4–5 – Reiz gesetzt."}
+                    "text": f"Harte Einheit geplant, {hard_min} min in Zone 4–5 geschafft."}
         return {"ok": False, "short": "kaum Intensität",
-                "text": f"{title} geplant, aber nur {hard_min} min in Zone 4–5 – eher locker gelaufen."}
+                "text": f"{title} geplant, aber nur {hard_min} min in Zone 4–5."}
     if kind == "long":
         if long_km and act["km"] < 0.85 * long_km:
             return {"ok": False, "short": f"{act['km']:g}/{long_km:g} km",
@@ -1147,8 +1149,8 @@ def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
         share = act["z45"] / act["dur"] if act["dur"] else 0
         if share > 0.10:
             return {"ok": False, "short": "zu hart",
-                    "text": f"Als lockere Einheit geplant, aber {hard_min} min in Zone 4–5 – locker heißt locker."}
-        return {"ok": True, "short": "schön locker", "text": "Locker geblieben – genau richtig."}
+                    "text": f"Als lockere Einheit geplant, aber {hard_min} min in Zone 4–5."}
+        return {"ok": True, "short": "schön locker", "text": "Locker geblieben, wie geplant."}
     return None
 
 
@@ -1254,7 +1256,6 @@ def build() -> dict[str, Any]:
 
     recent = _recent_days(3)
     y_hard = any(r["hard"] or r["long"] for r in recent if r["date"] == (today - dt.timedelta(days=1)).isoformat())
-    two_rest = len(recent) == 0
 
     ctx = {"paces": _run_paces(goal), "long_km": None, "ftp": analytics.estimate_ftp()}
 
@@ -1262,12 +1263,6 @@ def build() -> dict[str, Any]:
 
     kind, sport, title, intensity = template[wd]
     note = None
-    if y_hard and kind in ("quality", "long"):
-        kind, title, intensity = "easy", "Locker / Regeneration", "leicht"
-        note = "Gestern war hart oder lang – heute bewusst locker halten."
-    elif two_rest and kind in ("easy", "rest"):
-        kind, title, intensity = "quality", title.replace("locker", "mit Fahrtspiel"), "mittel"
-        note = "Zwei ruhige Tage – heute darf ein Reiz gesetzt werden."
 
     # A day only counts as "manually adjusted" if its override actually DIFFERS
     # from the planned session — a whole-week rebalance writes overrides that mostly
@@ -1277,7 +1272,7 @@ def build() -> dict[str, Any]:
     if o:
         kind, sport, title, intensity = o["kind"], o["sport"], o["title"], o["intensity"]
     if today_edited:
-        note = "Heute von dir angepasst (Tag antippen zum Ändern)."
+        note = "Heute von dir angepasst."
     if o:
         today_detail = _scale_detail(_prescription(sport, kind, title, ctx),
                                      overrides[today.isoformat()].get("scale") or 1.0)
@@ -1320,7 +1315,26 @@ def build() -> dict[str, Any]:
                     rest_used += 1
             elif day_sum[iso].get("recovery_only"):
                 rest_used += 1
-        q_idx = 0
+        # role of a hard session = its place in the PLANNED week. A skipped or finished day
+        # must not turn the next one into another workout than the plan overview shows.
+        plan_rows = {}
+        for i in range(7):
+            o = overrides.get((week_monday + dt.timedelta(days=i)).isoformat())
+            plan_rows[i] = (o["kind"], o["sport"], o["title"]) if o and o.get("auto") else adj[i][:3]
+        hard_days = [i for i in range(7) if plan_rows[i][0] in ("quality", "opener") and plan_rows[i][1] in ("run", "bike")]
+
+        def _workout(wd: int, k: str, sp: str) -> dict[str, str] | None:
+            """The concrete workout of a run/bike session on that weekday."""
+            if not phase or sp not in ("run", "bike") or k not in ("quality", "long", "opener", "brick"):
+                return None
+            role = k if k in ("brick", "long") else "q2" if k == "opener" or any(h < wd for h in hard_days) else "q1"
+            p_week = ph.get("week_no", 0) if ph else 0
+            return (_run_workout(role, phase, p_rel, ctx.get("paces"), p_long or 0, p_week) if sp == "run"
+                    else _bike_workout(role, phase, p_rel, ctx.get("ftp"), p_long or 0, p_week))
+
+        def _planned_title(wd: int, k: str, sp: str, tt: str) -> str:
+            wo = _workout(wd, k, sp)
+            return wo["_title"] if wo else _key_title(sp, phase, tt) if (k == "quality" and phase) else tt
         days = []
         moved_to: dict[str, tuple[str, str]] = {}   # done-day iso → (planned weekday, title)
         moved_used: set = set()
@@ -1355,8 +1369,7 @@ def build() -> dict[str, Any]:
                 # Soll-Ist: what was planned for this day vs. what the watch recorded
                 po = overrides.get(iso) if has_ov else None
                 pk, psp, ptt = (po["kind"], po["sport"], po["title"]) if po else adj[d.weekday()][:3]
-                if pk == "quality" and phase:
-                    ptt = _key_title(psp, phase, ptt)
+                ptt = _planned_title(d.weekday(), pk, psp, ptt)
                 check = _soll_ist(pk, psp, ptt, r, p_long if psp == goal_sport else None)
             else:
                 if auto_ov:   # rebalanced day → rendered exactly like a planned day
@@ -1370,7 +1383,7 @@ def build() -> dict[str, Any]:
                     # rest OR a skipped training session). Keep the suggestion, but
                     # say clearly that a rest was taken instead — not misleading.
                     if k != "rest":
-                        planned = _key_title(sp, phase, tt) if (k == "quality" and phase) else tt
+                        planned = _planned_title(d.weekday(), k, sp, tt)
                         # a key session done a day earlier/later = MOVED, not skipped
                         nb = None
                         if k in ("long", "quality"):
@@ -1387,23 +1400,16 @@ def build() -> dict[str, Any]:
                             moved_to[nb.isoformat()] = (DAY_NAMES[d.weekday()], planned)
                             k, moved, inten = "moved", True, ""
                             detail = {"dur": "verschoben", "dist": "",
-                                      "text": f"Am {DAY_NAMES[nb.weekday()]} erledigt ✓ (geplant war hier: {planned})."}
+                                      "text": f"Am {DAY_NAMES[nb.weekday()]} erledigt. Geplant war hier: {planned}."}
                         else:
                             skipped = True
                             inten = "leicht"
                             detail = {"dur": "pausiert", "dist": "",
-                                      "text": f"Kein Training geloggt – als Ruhetag gewertet. Geplant war: {planned}."}
+                                      "text": f"Kein Training aufgezeichnet, zählt als Ruhetag. Geplant war: {planned}."}
                         tt = planned
                     else:
                         detail = {"dur": "Ruhetag", "dist": "", "text": "Erholung / Mobility"}
-                elif sp in ("run", "bike") and k in ("quality", "long", "opener", "brick") and phase:
-                    role = "brick" if k == "brick" else ("long" if k == "long" else ("q1" if q_idx == 0 else "q2"))
-                    if k in ("quality", "opener"):
-                        q_idx += 1
-                    r2 = "q2" if k == "opener" else role
-                    p_week = ph.get("week_no", 0) if ph else 0
-                    wo = (_run_workout(r2, phase, p_rel, ctx.get("paces"), p_long or 0, p_week) if sp == "run"
-                          else _bike_workout(r2, phase, p_rel, ctx.get("ftp"), p_long or 0, p_week))
+                elif wo := _workout(d.weekday(), k, sp):
                     tt = wo["_title"]
                     detail = {"dur": wo["dur"], "dist": wo["dist"], "text": wo["text"]}
                 elif k == "rest":
@@ -1421,8 +1427,9 @@ def build() -> dict[str, Any]:
                 tt = "Lockerer Dauerlauf" if sp == "run" else "Rad – Grundlage (GA1)"
                 inten = "leicht"
                 detail = _scale_detail(_prescription(sp, k, tt, wctx), scale)
-                detail["text"] = ("Diese Woche wurde schon pausiert – daher lieber locker statt 2. Ruhetag. "
-                                  "Brauchst du Ruhe, mach trotzdem frei.")
+                # keep the pace text in front: the watch export reads its targets from it
+                detail["text"] += (" Hier stand ein Ruhetag. Den hattest du diese Woche schon, "
+                                   "deshalb eine lockere Einheit. Brauchst du die Pause, nimm sie.")
             days.append({"day": DAY_NAMES[d.weekday()], "date": iso, "weekday": d.weekday(),
                          "sport": sp, "kind": k, "title": tt, "intensity": inten, "edited": edited,
                          "skipped": skipped, "moved": moved,
@@ -1432,7 +1439,7 @@ def build() -> dict[str, Any]:
         for x in days:   # tell the done day which planned session it covered
             if x["date"] in moved_to:
                 frm, title_ = moved_to[x["date"]]
-                x["detail"] = {**x["detail"], "text": f"{x['detail'].get('text', '')} · statt {frm}: {title_} ✓"}
+                x["detail"] = {**x["detail"], "text": f"{x['detail'].get('text', '')}. Statt {frm}: {title_}."}
                 x["moved_from"] = frm
                 x["check"] = None   # judged against another day's plan — don't mis-grade
         return days
@@ -1441,14 +1448,14 @@ def build() -> dict[str, Any]:
     next_week = _week_days(monday + dt.timedelta(days=7), phase_ctx["next"] if phase_ctx else None)
     # today's card = today's day in the week (one source of truth, phase-aware)
     tw = next((x for x in week if x["is_today"]), None)
-    if tw and tw["done"]:
-        # already trained today → say so instead of proposing the planned session
-        today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail")})
-        today_s["edited"] = False
-        today_s["note"] = "Heute schon erledigt ✓ – nächste Einheiten siehe Wochenplan."
-    elif tw and o and o.get("auto"):
-        today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail")})
-        today_s["edited"] = False
+    if tw:
+        today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail", "done", "check")})
+        if tw["done"]:
+            today_s["edited"] = False
+            today_s["note"] = "Für heute erledigt."
+        elif y_hard and tw["kind"] in ("quality", "long") and not today_edited:
+            # hint only: swapping the session is the athlete's call
+            today_s["note"] = "Gestern war hart oder lang. Mit schweren Beinen heute lieber locker."
     warnings = _week_warnings(week, template, goal) + _feasibility(goal, cfg)
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal))
@@ -1483,15 +1490,15 @@ def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
         "goal": hms(gt), "pace": f(pace) + " /km", "half": hms(round(pace * half)),
         "splits": splits,
         "pacing": (f"Gleichmäßig {f(pace)}/km. Die ersten 2–3 km bewusst 5 s/km langsamer (Gedränge, Puls), "
-                   f"Halbmarathon-Durchgang ~{hms(round(pace * half))}. Bis km 30 darf es sich zu leicht anfühlen – "
-                   "erst danach wird gelaufen." if long_race else
+                   f"Halbmarathon-Durchgang ~{hms(round(pace * half))}. Bis km 30 darf es sich "
+                   "zu leicht anfühlen." if long_race else
                    f"Gleichmäßig {f(pace)}/km, erste 2 km kontrolliert, ab der Hälfte steigern, wenn es geht."),
         "gels": gels if long_race else [],
         "fueling": ("Ziel 60–90 g Kohlenhydrate pro Stunde: ein Gel (~25–30 g) zu den Zeitpunkten unten, "
                     "dazu an jeder Station ein paar Schluck Wasser. Nur Gels nehmen, die du im Training getestet hast."
                     if long_race else "Bei dieser Distanz reicht ein Gel ~15 min vor dem Start; unterwegs Wasser nach Durst."),
         "loading": ([{"when": f"{wd(2)} {day(2)} + {wd(1)} {day(1)}",
-                      "what": "Carbo-Loading: 8–10 g Kohlenhydrate pro kg Körpergewicht (bei 70 kg ≈ 600–700 g) – "
+                      "what": "Carbo-Loading: 8–10 g Kohlenhydrate pro kg Körpergewicht (bei 70 kg ≈ 600–700 g): "
                               "Reis, Nudeln, Brot, Saft. Wenig Ballaststoffe und Fett, normal trinken."}]
                     if long_race else []) + [
             {"when": f"Renntag {wd(0)} {day(0)}",
@@ -1499,10 +1506,10 @@ def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
                      "Gel + Schluck Wasser 15 min vor dem Start."},
         ],
         "checklist": [
-            f"{wd(7)} {day(7)}: letzte Generalprobe – kurzer Lauf in Renn-Outfit & -Schuhen, Gels testen.",
+            f"{wd(7)} {day(7)}: kurzer Lauf in Rennkleidung und Rennschuhen, dabei ein Gel testen.",
             f"{wd(3)} {day(3)}: Startunterlagen, Anreise, Startblock/Wetter prüfen.",
             f"{wd(1)} {day(1)}: 15–20 min locker mit 3–4 Steigerungen, Sachen bereitlegen, früh ins Bett.",
-            "Nichts Neues am Renntag: kein neues Essen, keine neuen Schuhe, kein neues Gel.",
+            "Am Renntag nur Schuhe, Essen und Gels, die du aus dem Training kennst.",
         ],
     }
 
@@ -1521,15 +1528,14 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     now_key = sum(1 for d in week if d["kind"] in ("quality", "long"))
     if now_key < planned_key:
         if goal.get("is_default"):
-            warns.append(f"⚠ Schlüsseleinheit gestrichen: nur {now_key} statt {planned_key} harte/lange "
-                         "Einheiten diese Woche. Mit „Rest dieser Woche anpassen“ wieder auffüllen.")
+            warns.append(f"Diese Woche stehen nur {now_key} statt {planned_key} harte oder lange Einheiten an. "
+                         "„Rest der Woche neu verteilen“ holt sie zurück.")
         else:
-            warns.append(f"⚠ Schlüsseleinheit gestrichen: {now_key} statt {planned_key} (Qualität/Lang) "
-                         f"für „{goal['name']}“ ({goal['days_left']} Tage). "
-                         "Mit „Rest dieser Woche anpassen“ auffüllen.")
+            warns.append(f"Diese Woche stehen nur {now_key} statt {planned_key} harte oder lange Einheiten an. "
+                         "„Rest der Woche neu verteilen“ holt sie zurück.")
     rest_days = sum(1 for d in week if d["kind"] == "rest")
     if not goal.get("is_default") and rest_days >= 4:
-        warns.append(f"{rest_days} Ruhetage in dieser Woche – für ein nahes Event evtl. zu wenig Reiz.")
+        warns.append(f"{rest_days} Ruhetage in dieser Woche. So kurz vor einem Event ist das vermutlich zu wenig Training.")
     return warns
 
 
@@ -1584,23 +1590,23 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
         gain = (pred - gt) / pred                    # fraction faster than potential
         feasible = min(0.10, 0.006 * weeks)          # ~0.6 %/week improvable, capped 10 %
         if gain <= 0:
-            reasons.append(f"Fitness: Deine Zielzeit {hms(gt)} ist langsamer als dein aktuelles Potenzial (~{hms(pred)}) – die Zeit selbst ist also gut erreichbar.")
+            reasons.append(f"Fitness: Dein Ziel {hms(gt)} ist langsamer als das, was deine bisherigen Bestwerte hergeben (~{hms(pred)}).")
         elif gain <= feasible * 0.6:
-            reasons.append(f"Fitness: {hms(gt)} ist ~{gain * 100:.0f}% schneller als dein aktuelles Potenzial ({hms(pred)}) – in {weeks:.0f} Wochen realistisch.")
+            reasons.append(f"Fitness: {hms(gt)} ist ~{gain * 100:.0f}% schneller als das, was deine bisherigen Bestwerte hergeben ({hms(pred)}). In {weeks:.0f} Wochen ist das realistisch.")
         elif gain <= feasible:
             level = "tight"
-            reasons.append(f"Fitness: {hms(gt)} verlangt ~{gain * 100:.0f}% Verbesserung ggü. deinem Potenzial ({hms(pred)}) – ambitioniert, aber mit konsequentem Training machbar.")
+            reasons.append(f"Fitness: {hms(gt)} ist ~{gain * 100:.0f}% schneller als das, was deine bisherigen Bestwerte hergeben ({hms(pred)}). Ambitioniert, mit regelmäßigem Training machbar.")
         elif gain <= feasible * 1.4:
             level = "tight"
-            reasons.append(f"Fitness: sehr ambitioniert – {gain * 100:.0f}% schneller als dein Potenzial ({hms(pred)}) in nur {weeks:.0f} Wochen.")
+            reasons.append(f"Fitness: Sehr ambitioniert. Du müsstest in {weeks:.0f} Wochen {gain * 100:.0f}% schneller werden als deine bisherigen Bestwerte ({hms(pred)}).")
         else:
             level = "risk"
-            reasons.append(f"Fitness: in {weeks:.0f} Wochen kaum machbar – {hms(gt)} ist {gain * 100:.0f}% schneller als dein Potenzial. Realistischer wäre ~{hms(round(pred * (1 - feasible)))}.")
+            reasons.append(f"Fitness: In {weeks:.0f} Wochen kaum machbar, {hms(gt)} ist {gain * 100:.0f}% schneller als dein heutiger Stand. Realistischer wäre ~{hms(round(pred * (1 - feasible)))}.")
     elif pred and race >= 5:
         if is_tri:
-            reasons.append(f"Ohne Zielzeit: auf Basis deiner Daten wäre ~{hms(pred)} eine realistische Finisher-Zeit (flaches Rad, Wechsel je 5 min).")
+            reasons.append(f"Ohne Zielzeit: nach deinen Daten kommst du in ~{hms(pred)} ins Ziel (flaches Rad, Wechsel je 5 min).")
         else:
-            reasons.append(f"Ohne Zielzeit: auf Basis deiner Daten wäre ~{hms(pred)} ({analytics._fmt_pace(pred / race)}/km) dein aktuelles Potenzial.")
+            reasons.append(f"Ohne Zielzeit: nach deinen Daten kannst du heute ~{hms(pred)} laufen ({analytics._fmt_pace(pred / race)}/km).")
 
     # ---- 1a) engine check: does Garmin's VO2max carry the goal pace? ----
     vo2 = None if is_tri else analytics._latest_vo2()
@@ -1608,22 +1614,22 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
         de = lambda x: f"{x:.1f}".replace(".", ",").replace(",0", "")
         engine = round(analytics.vdot_race_time(vo2, race))
         pv = analytics.performance_vdot(analytics.best_efforts())
-        gap = (f" Deine Bestzeiten entsprechen erst einem Wert von {de(pv)} – das Potenzial ist also noch "
-               "nicht ganz in Tempo übersetzt (Laufökonomie, Tempohärte)." if pv and pv < vo2 - 1.5 else "")
+        gap = (f" Deine Bestzeiten entsprechen einem Wert von {de(pv)}. Da ist also noch Luft bei "
+               "Laufökonomie und Tempohärte." if pv and pv < vo2 - 1.5 else "")
         if gt:
             need = analytics.vdot_for_time(gt, race)
             if need <= vo2 - 2:
-                reasons.append(f"Motor: {hms(gt)} braucht rechnerisch VO₂max ≈ {de(need)} – Garmin misst bei dir {de(vo2)}. "
-                               f"Der Motor reicht (Obergrenze ~{hms(engine)}); limitierend sind Ausdauer und "
-                               f"Umfang, nicht die Sauerstoffaufnahme.{gap}")
+                reasons.append(f"Motor: {hms(gt)} braucht rechnerisch VO₂max ≈ {de(need)}, Garmin misst bei dir {de(vo2)}. "
+                               f"Das reicht (Obergrenze ~{hms(engine)}). Was dir noch fehlt, sind Ausdauer und "
+                               f"Umfang.{gap}")
             elif need <= vo2:
                 level = "tight" if level == "ok" else level
-                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)} – du hast {de(vo2)}, also kaum Reserve. "
-                               f"Dafür muss die Ausdauer nahezu perfekt sitzen.{gap}")
+                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)}, du hast {de(vo2)}. Das ist kaum Reserve, "
+                               f"die Ausdauer müsste nahezu perfekt sein.{gap}")
             else:
                 level = "risk"
-                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)}, du hast {de(vo2)} – "
-                               f"selbst mit perfekter Ausdauer liegt die Obergrenze bei ~{hms(engine)}.")
+                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)}, du hast {de(vo2)}. "
+                               f"Selbst mit perfekter Ausdauer liegt die Obergrenze bei ~{hms(engine)}.")
         else:
             reasons.append(f"Motor: Deine VO₂max {de(vo2)} trägt rechnerisch bis ~{hms(engine)} (Obergrenze bei perfekter Ausdauer).{gap}")
 
@@ -1652,24 +1658,24 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
                  if is_tri else f"{weeks:.0f} Wochen à {rr} Läufen" + (f", {hours} h" if hours else ""))
         endur = " (inkl. aufgebauter Longrun-Ausdauer)" if pred_trained < pred - 30 else ""
         reasons.append(f"Trainingsziel: Mit dem geplanten Block ({block}) wären am Renntag im besten Fall "
-                       f"~{hms(projected)} drin{endur} – dein aktuelles Potenzial liegt bei ~{hms(pred)}.")
+                       f"~{hms(projected)} drin{endur}. Nach deinen bisherigen Bestwerten sind es ~{hms(pred)}.")
 
     # ---- 2) training adequacy for the goal ----
     need_runs = 4 if race >= 30 else 3 if race >= 18 else 2
     ramp_to = int(cfg.get("run_ramp_to") or 0)
     if not is_tri and runs < need_runs:
         if ramp_to >= need_runs:
-            reasons.append(f"Läufe: jetzt {runs}/Woche, Steigerung auf {ramp_to} ist eingeplant – "
-                           "das trägt fürs Ziel, wenn du sie durchziehst.")
+            reasons.append(f"Läufe: jetzt {runs}/Woche, eine Steigerung auf {ramp_to} ist eingeplant. "
+                           "Damit reicht es fürs Ziel.")
         else:
             level = "tight" if level == "ok" else level
-            actions.append(f"Nur {runs} Läufe/Woche – für {race:g} km trägt das kaum. Für dieses Ziel eher "
-                           f"{need_runs}+ Laufeinheiten (z. B. als Steigerung ab der Build-Phase).")
+            actions.append(f"{runs} Läufe pro Woche sind für {RACE_NAME.get(race, f"{race:g} km")} wenig. {need_runs} oder mehr wären besser, "
+                           f"zum Beispiel als Steigerung ab der Build-Phase.")
     min_hours = 7 if race >= 30 else 5 if race >= 18 else 4
     ambitious = bool(gt and pred and (pred - gt) / pred > (min(0.10, 0.006 * weeks) * 0.6))
     if ambitious and hours < min_hours:
         level = "tight" if level == "ok" else level
-        actions.append(f"{hours} h/Woche sind für diese Zielzeit knapp – für einen echten Formaufbau eher {min_hours}–{min_hours + 3} h.")
+        actions.append(f"{hours} h pro Woche sind für diese Zielzeit knapp. Besser wären {min_hours}–{min_hours + 3} h.")
     if is_tri and (runs < 2 or bikes < 2):
         actions.append("Für einen Triathlon sind mind. 2 Lauf- und 2 Radeinheiten sinnvoll (plus 1 Brick).")
     # capacity: only endurance/quality sessions need their own day. Kraft/Core
@@ -1679,10 +1685,10 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
     rest_days = max(1, int(cfg.get("rest_days", 1)))
     train_days = 7 - rest_days
     if endurance > train_days:
-        actions.append(f"{endurance} Ausdauereinheiten auf {train_days} Trainingstage ({rest_days} Ruhetag(e)) – "
-                       "das erfordert Doppeleinheiten an einzelnen Tagen oder weniger Pausentage.")
+        actions.append(f"{endurance} Ausdauereinheiten auf {train_days} Trainingstage. Das geht nur mit "
+                       "zwei Einheiten an einem Tag oder weniger Pausentagen.")
 
     if not reasons and not actions:
-        reasons.append("Solide Ausgangslage – der Plan baut progressiv und sicher auf.")
+        reasons.append("Der Plan passt zu deinem aktuellen Stand.")
     verdict = {"ok": "Realistisch", "tight": "Ambitioniert", "risk": "Unrealistisch"}[level]
     return {"level": level, "verdict": verdict, "reasons": reasons, "actions": actions}

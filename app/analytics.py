@@ -530,6 +530,17 @@ def _rolling_best(dist_km: list, time_s: list, D: float) -> float | None:
     return best
 
 
+def _activity_splits(activity_id: int) -> dict[str, float]:
+    """Best split per standard distance for one activity. Cached: reading and scanning
+    every series took a second per call, and a page load calls this several times."""
+    if activity_id not in db.split_cache:
+        s = db.get_series(activity_id) or {}
+        dist, tim = s.get("distance_km"), s.get("time_s")
+        found = {lbl: _rolling_best(dist, tim, D) for lbl, D in EFFORT_DISTANCES} if dist and tim else {}
+        db.split_cache[activity_id] = {lbl: t for lbl, t in found.items() if t}
+    return db.split_cache[activity_id]
+
+
 def best_efforts(window_days: int | None = None) -> list[dict[str, Any]]:
     """Real best efforts (fastest rolling splits) across runs with a series.
 
@@ -538,15 +549,12 @@ def best_efforts(window_days: int | None = None) -> list[dict[str, Any]]:
     since = (dt.date.today() - dt.timedelta(days=window_days)).isoformat() if window_days else None
     results: dict[str, dict[str, Any]] = {}
     for a in db.get_activities("run", since=since):
-        s = db.get_series(a["id"])
-        if not s or not s.get("distance_km") or not s.get("time_s"):
-            continue
-        dist, tim = s["distance_km"], s["time_s"]
+        splits = _activity_splits(a["id"])
         total_km = (a.get("distance_m") or 0) / 1000.0
         for label, D in EFFORT_DISTANCES:
             if total_km < D * 0.98:
                 continue
-            t = _rolling_best(dist, tim, D)
+            t = splits.get(label)
             if t and (label not in results or t < results[label]["time"]):
                 results[label] = {"label": label, "distance": D, "time": round(t),
                                   "activity_id": a["id"], "date": (a.get("start_time") or "")[:10],
@@ -781,13 +789,13 @@ def form_curve(days: int = 120) -> dict[str, Any]:
 
     tsb_now = round(ctl - atl, 1)
     if tsb_now > 8:
-        state, msg = "fresh", "Frisch & erholt – gute Formspitze für einen Wettkampf."
+        state, msg = "fresh", "Frisch und erholt, gut für einen Wettkampf."
     elif tsb_now > -10:
-        state, msg = "balanced", "Ausgeglichen – Fitness und Erholung im Gleichgewicht."
+        state, msg = "balanced", "Belastung und Erholung halten sich die Waage."
     elif tsb_now > -25:
-        state, msg = "building", "Produktiver Aufbau – du sammelst Fitness bei moderater Ermüdung."
+        state, msg = "building", "Im Aufbau, mäßig ermüdet."
     else:
-        state, msg = "overload", "Hohe Ermüdung – plane bald Erholung ein."
+        state, msg = "overload", "Stark ermüdet, plan bald Erholung ein."
 
     return {"available": True, "labels": labels, "ctl": ctl_s, "atl": atl_s, "tsb": tsb_s,
             "fitness": round(ctl, 1), "fatigue": round(atl, 1), "form": tsb_now,
@@ -868,7 +876,7 @@ def heat_impact(months: int = 18) -> dict[str, Any]:
     if dp > 8:
         pct = round(dp / cool["pace_s"] * 100)
         verdict = (f"Bei {hot['label']} läufst du im Schnitt <b>{_fmt_pace(dp)} /km langsamer</b> "
-                   f"(~{pct} %) als bei {cool['label']} – plane bei Hitze mehr Zeit ein & kühl dich.")
+                   f"(~{pct} %) als bei {cool['label']}.")
     return {"available": True, "bands": out, "verdict": verdict}
 
 
@@ -899,20 +907,20 @@ def zone_distribution(weeks: int = 8) -> dict[str, Any]:
 
     if easy >= 70 and hard >= 15 and mid <= hard:
         model, verdict = "polarisiert", (
-            "Polarisiert – viel locker plus gezielt hart, wenig Mittelbereich. "
-            "Passt zur wettkampfnahen Phase.")
+            "Du trainierst viel locker und gezielt hart, mit wenig dazwischen. "
+            "Das passt zu den letzten Wochen vor dem Rennen.")
     elif easy >= 60 and mid >= hard:
         model, verdict = "pyramidal", (
-            "Pyramidal – lockere Grundlage, etwas Schwelle, wenig ganz hart. "
-            "Die typische, gut belegte Struktur für die Basisphase bei deinem Volumen.")
+            "Du trainierst überwiegend locker, etwas an der Schwelle und wenig ganz hart. "
+            "Das ist die übliche Verteilung für die Base-Phase.")
     elif mid >= 35:
         model, verdict = "schwellenbetont", (
-            "Schwellenbetont – viel Zeit im Mittel-/Schwellenbereich. "
-            "Gezielt sinnvoll, dauerhaft aber ermüdend; Grundlage nicht vernachlässigen.")
+            "Du bist viel im mittleren Bereich unterwegs. Das ermüdet auf Dauer. "
+            "Lauf die lockeren Einheiten langsamer, dann hast du an harten Tagen mehr Kraft.")
     else:
         model, verdict = "gemischt", (
-            "Gemischte Verteilung – noch kein klares Muster. Richtung Event bewusst "
-            "von pyramidal (Base) zu polarisiert (Peak) verschieben.")
+            "Bisher ist kein klares Muster zu sehen. Je näher das Rennen kommt, desto mehr "
+            "sollte sich auf locker und hart verteilen und weniger auf den mittleren Bereich.")
 
     return {"available": True, "pct": pct, "easy": easy, "mid": mid, "hard": hard,
             "hours": round(total / 3600, 1), "model": model, "verdict": verdict,

@@ -13,17 +13,17 @@ benutzt und **nicht gespeichert** — es wird lediglich ein Sitzungs-Token lokal
 Doppelklick auf **`start.bat`** — oder manuell:
 
 ```bash
-.venv/Scripts/python.exe -m uvicorn app.main:app --port 8770
+.venv/Scripts/python.exe -m uvicorn app.main:app --port 8771
 ```
 
-Dann im Browser: <http://localhost:8770>
+Dann im Browser: <http://localhost:8771>
 
 ## Ablauf
 
-1. **Verbinden** → Garmin-E-Mail + Passwort eingeben (bei 2FA: Code eingeben).
-2. **Synchronisieren** → Zeitraum wählen (bis hin zu *„Alles / komplette Historie"*).
-3. **Dashboard** → Wochenvolumen, Form/Belastung (ACWR), letzte Aktivitäten.
-4. **Events & Pläne** → Event anlegen (Distanz, Datum, optional Zielzeit) →
+1. **Einstellungen** (Regler-Symbol oben rechts) → Garmin-E-Mail + Passwort eingeben (bei 2FA: Code eingeben).
+2. **Älteren Zeitraum neu laden** → Zeitraum wählen (bis hin zu *„Alles / komplette Historie"*).
+3. **Heute** → Einheit des Tages, Wochenplan, letzte Aktivitäten. Neue Aktivitäten lädt der Knopf oben rechts.
+4. **Plan** → Event anlegen (Distanz, Datum, optional Zielzeit) →
    automatischer periodisierter Plan (Base → Build → Peak → Taper).
 
 ## Flexibilität
@@ -39,7 +39,7 @@ synchronisierten Aktivitäten:
 ## Fallback ohne Login (falls Garmin den Zugriff blockt)
 
 In Garmin Connect die Aktivitätsliste als **CSV** exportieren (oder `.fit`-Dateien
-sammeln), Ordnerpfad unter *„Verbinden → Datei-Import"* angeben. Für `.fit` zusätzlich:
+sammeln), Ordnerpfad unter *„Einstellungen → Aus Dateien importieren"* angeben. Für `.fit` zusätzlich:
 
 ```bash
 .venv/Scripts/python.exe -m pip install fitparse
