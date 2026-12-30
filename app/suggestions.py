@@ -27,7 +27,7 @@ def _scale_detail(det: dict[str, str], f: float) -> dict[str, str]:
     """Scale a session by factor f (shortening). dur/dist scale numerically; the
     workout TEXT scales its *volume* — rep count, or the main block's minutes —
     while intensity targets (watts, paces in parentheses / M:SS) stay untouched."""
-    if not f or abs(f - 1.0) < 0.01:
+    if not f or abs(f - 1.0) < 0.01 or det.get("fixed"):   # strength keeps its length
         return det
 
     def sc_num(s: str) -> str:
@@ -115,6 +115,66 @@ RUN_TEMPLATE = {
 # Weekly quotas used by the rebalancer (each has exactly one rest day).
 TRI_QUOTA = {"sports": {"run": 2, "bike": 2, "swim": 1, "strength": 1}, "quality": 1, "long": 1}
 RUN_QUOTA = {"sports": {"run": 4, "bike": 0, "swim": 1, "strength": 1}, "quality": 2, "long": 1}
+
+
+# Strength, the athlete's rule: one BIG session a week on a day of its own, always at
+# least 45 min, and one SMALL one that is optional and rides along as a second session.
+BIG_MIN, SMALL_MIN = 45, 15
+STRENGTH = {"groß": ("strength", "strength", "Kraft groß", "mittel"),
+            "klein": ("strength", "strength", "Kraft klein", "leicht")}
+
+
+def _size(title: str) -> str:
+    """'groß' / 'klein' for a planned strength session (old titles count as big)."""
+    t = title.lower()
+    return "klein" if "klein" in t or "stabi" in t else "groß"
+
+
+def _size_done(seconds: float) -> str | None:
+    """What a recorded strength session counts as. None = too short to count."""
+    return "groß" if seconds >= BIG_MIN * 60 else "klein" if seconds >= SMALL_MIN * 60 else None
+
+
+def _is_hard_row(row: tuple) -> bool:
+    return row[0] in ("quality", "opener", "brick", "long")
+
+
+def _place_second(rows: dict[int, tuple], sizes: list[str], allowed: Any = range(7),
+                  busy: Any = ()) -> dict[int, tuple]:
+    """Weekday → strength as second session. `busy` = weekdays that already have strength.
+    Small goes with a hard session (easy days stay easy) or an easy one, big only with an
+    easy one or the bike: big strength on a hard running day is the athlete's call."""
+    out: dict[int, tuple] = {}
+    busy = set(busy) | {wd for wd, r in rows.items() if r[1] == "strength" and r[0] != "rest"}
+    for size in sizes:
+        best = None
+        for wd in allowed:
+            row = rows.get(wd)
+            if not row or wd in out or wd in busy or row[0] in ("rest", "long", "brick"):
+                continue
+            hard = _is_hard_row(row)
+            before_hard = wd + 1 in rows and _is_hard_row(rows[wd + 1])
+            dist = min((abs(wd - b) for b in busy), default=7)
+            if size == "groß":
+                if (hard and row[1] == "run") or (before_hard and rows[wd + 1][0] == "long"):
+                    continue
+                score = (0 if hard else 2) - (3 if before_hard else 0) - (2 if dist == 1 else 0)
+            else:
+                score = (2 if hard else 1) - (3 if dist == 1 else 0)
+                if score < 0:      # optional: rather none than on the day next to the big one
+                    continue
+            if best is None or (score, dist, -wd) > best[0]:
+                best = ((score, dist, -wd), wd)
+        if best:
+            out[best[1]] = STRENGTH[size]; busy.add(best[1])
+    return out
+
+
+def _planned_seconds(rows: dict[int, tuple], n_strength: int, race_week: bool = False) -> dict[int, tuple]:
+    """Second sessions of an untouched plan week."""
+    own = any(r[1] == "strength" and r[0] != "rest" for r in rows.values())
+    sizes = ([] if own or n_strength < 1 else ["groß"]) + ([] if race_week else ["klein"] * (n_strength - 1))
+    return _place_second(rows, sizes)
 
 
 def _is_important(kind: str) -> bool:
@@ -234,7 +294,11 @@ def _layout_from_config(cfg: dict[str, Any], goal_sport: str, is_event: bool = F
     sessions = _sessions_from_config(cfg, goal_sport, is_event)
     sessions.sort(key=lambda ks: {"long": 0, "brick": 1, "quality": 2}.get(ks[0], 3))
     rest_days = max(1, min(5, int(cfg.get("rest_days", 1))))
-    sessions = sessions[:max(1, 7 - rest_days)]
+    # big strength gets a day of its own when there is room; everything else rides along
+    cap = max(1, 7 - rest_days)
+    base = [s for s in sessions if s[1] != "strength"][:cap]
+    sessions = base + ([("strength", "strength")] if len(base) < len(sessions) and len(base) < cap
+                       and any(s[1] == "strength" for s in sessions) else [])
     ld = int(cfg.get("long_day", 6))   # long-run day: 6 = So (default), 5 = Sa
     weekend = [ld, 11 - ld]
     midweek = [1, 3]    # Di, Do
@@ -259,6 +323,12 @@ def _layout_from_config(cfg: dict[str, Any], goal_sport: str, is_event: bool = F
             layout[wd] = SESSION_DEF.get((kind, sport), SESSION_DEF[("rest", "run")])
     for wd in range(7):
         layout.setdefault(wd, SESSION_DEF[("rest", "run")])
+    # no big strength right before a hard day if a rest day can swap places with it
+    big = next((wd for wd in range(7) if layout[wd][1] == "strength"), None)
+    if big is not None and big < 6 and _is_hard_row(layout[big + 1]):
+        free = [wd for wd in range(6) if layout[wd][0] == "rest" and not _is_hard_row(layout[wd + 1])]
+        if free:
+            layout[big], layout[free[-1]] = layout[free[-1]], layout[big]
     return layout
 
 
@@ -375,7 +445,8 @@ def _week_rel(plan_week: dict[str, Any], peak_km: float) -> float:
     return min(1.0, (plan_week.get("target_km") or 0) / peak_km) if peak_km else 0.8
 
 
-def _phase_week(template: dict[int, tuple], phase: str, is_race_week: bool = False) -> list[tuple]:
+def _phase_week(template: dict[int, tuple], phase: str, is_race_week: bool = False,
+                n_strength: int = 0) -> list[tuple]:
     """Adjust the weekly layout for a phase (INCLUDING rest days).
 
     Taper/race week: drop hard intervals (keep one short opener), add rest days,
@@ -400,6 +471,14 @@ def _phase_week(template: dict[int, tuple], phase: str, is_race_week: bool = Fal
             out.append((wd, "rest", "run", "Ruhetag", "leicht")); easy_dropped = True
         else:
             out.append((wd, kind, sp, title, inten))
+    if is_race_week:        # strength as far away from the race as possible
+        wd = next((r[0] for r in out if r[2] == "strength"), None)
+        if wd and out[0][1] == "rest":
+            out[0], out[wd] = (0,) + out[wd][1:], (wd,) + out[0][1:]
+        elif wd is None and n_strength:
+            first = next((i for i, r in enumerate(out) if r[1] == "rest"), None)
+            if first is not None:
+                out[first] = (first,) + STRENGTH["groß"]
     return out
 
 
@@ -454,7 +533,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
         wctx = {**ctx, "long_km": long_km}
         cw = _cfg_for_week(cfg, w["week"], phase, recovery, ramp_week)   # ramp / recovery / hard sessions
         template = _layout_from_config(cw, ev["sport"], True)
-        layout = _phase_week(template, phase, race_wk)   # 7 days incl. rest, phase-adjusted
+        layout = _phase_week(template, phase, race_wk, cw["sessions"].get("strength", 0))   # 7 days incl. rest, phase-adjusted
         sess_list, key, q_idx = [], [], 0
         for wd, kind, sp, title, inten in layout:
             if kind == "rest":
@@ -478,15 +557,23 @@ def plan_overview(event_id: int) -> dict[str, Any]:
             sess_list.append({"day": DAY_NAMES[wd], "sport": sp, "kind": kind, "title": title,
                               "dur": det["dur"], "dist": det["dist"], "text": det.get("text", ""),
                               "important": _is_important(kind), "rest": kind == "rest"})
-        n_active = sum(1 for d in layout if d[1] != "rest")
+        for wd, (kind, sp, title, inten) in sorted(_planned_seconds(
+                {r[0]: r[1:] for r in layout}, cw["sessions"].get("strength", 0), race_wk).items(), reverse=True):
+            det = _prescription(sp, kind, title, wctx)
+            sess_list.insert(wd + 1, {"day": DAY_NAMES[wd], "sport": sp, "kind": kind, "title": title,
+                                      "dur": det["dur"], "dist": "", "text": det["text"], "second": True,
+                                      "important": False, "rest": False})
         has_long = any(k == "long" for _, k, *_ in layout)
         started = w["start"] <= today.isoformat()
         if started:
             _mark_week_done(sess_list, acts_by_week.get(w["start"], []))
-        done_count = sum(1 for s in sess_list if s.get("done"))
+        # small strength is optional: it only counts once it is done
+        counted = [s for s in sess_list if not s["rest"] and (
+            s.get("done") or not (s["sport"] == "strength" and _size(s["title"]) == "klein"))]
+        done_count = sum(1 for s in counted if s.get("done"))
         weeks.append({
             "week": w["week"], "date": w["start"], "phase": phase, "recovery": recovery,
-            "hours": round(weekly_hours * scale, 1), "sessions": n_active,
+            "hours": round(weekly_hours * scale, 1), "sessions": len(counted),
             "rest_days": sum(1 for d in layout if d[1] == "rest"),
             "long": {"sport": long_sport, "km": long_km, "title": SESSION_DEF[("long", long_sport)][2]} if has_long else None,
             "key": key, "sessions_list": sess_list, "started": started, "done_count": done_count,
@@ -710,7 +797,10 @@ def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dic
     if kind == "rest":
         return {"dur": "Ruhetag", "dist": "", "text": "Mobility, Dehnen, ggf. Kraft/Core. Erholung ist Teil des Trainings."}
     if sport == "strength":
-        return {"dur": "45–60 min", "dist": "", "text": "Kraft/Core – Grundübungen, Rumpfstabilität, laufspezifische Kräftigung."}
+        if _size(title) == "klein":
+            return {"dur": "20–30 min", "dist": "", "fixed": True, "text": "Rumpf, Hüfte und Stabilität. Darf ausfallen, wenn es nicht passt."}
+        return {"dur": f"{BIG_MIN}–60 min", "dist": "", "fixed": True,
+                "text": f"Grundübungen für Beine, Rücken und Rumpf. Mindestens {BIG_MIN} min."}
     if sport == "run":
         emin = p["easy_min_per_km"] if p else 5.6
         km = lambda mn: round(mn / emin)
@@ -765,7 +855,7 @@ SESSION_DEF = {
     ("easy", "run"): ("easy", "run", "Lockerer Dauerlauf", "leicht"),
     ("endurance", "bike"): ("endurance", "bike", "Rad – Grundlage (GA1)", "leicht"),
     ("easy", "swim"): ("easy", "swim", "Lockeres Schwimmen", "leicht"),
-    ("strength", "strength"): ("strength", "strength", "Kraft / Core", "leicht"),
+    ("strength", "strength"): STRENGTH["groß"],
     ("brick", "bike"): ("brick", "bike", "Brick (Rad→Lauf)", "hart"),
     ("rest", "run"): ("rest", "run", "Ruhetag / Mobility", "leicht"),
 }
@@ -805,10 +895,14 @@ def _mark_week_done(sessions_list: list[dict[str, Any]], week_acts: list[dict[st
     exists this week. Two passes: first match the SAME type exactly (long↔long,
     interval↔interval), then flexibly by sport for whatever's left — so a loose
     10 km run ticks the easy run, and a 13 km run still ticks the long run."""
-    # a strength/core session under 20 min doesn't count as THE strength session
-    # (leaves the slot open — a proper 2nd Kraft session still ticks it off)
-    week_acts = [a for a in week_acts
-                 if not (a["sport"] == "strength" and (a.get("duration_s") or 0) < 20 * 60)]
+    # strength is judged by its length per day: big needs 45 min, small takes what is left
+    per_day: dict[str, float] = {}
+    for a in week_acts:
+        if a["sport"] == "strength":
+            day = (a.get("start_time") or "")[:10]
+            per_day[day] = per_day.get(day, 0) + (a.get("duration_s") or 0)
+    sizes = [z for z in map(_size_done, per_day.values()) if z]
+    week_acts = [a for a in week_acts if a["sport"] != "strength"]
     longest: dict[str, float] = {}
     for a in week_acts:
         longest[a["sport"]] = max(longest.get(a["sport"], 0), a.get("duration_s") or 0)
@@ -816,6 +910,12 @@ def _mark_week_done(sessions_list: list[dict[str, Any]], week_acts: list[dict[st
     used = [False] * len(pool)
     for s in sessions_list:
         s["done"] = False
+    strength = sorted((s for s in sessions_list if s["sport"] == "strength" and s["kind"] != "rest"),
+                      key=lambda s: _size(s["title"]))     # groß before klein
+    for s in strength:
+        hit = "groß" if "groß" in sizes else "klein" if _size(s["title"]) == "klein" and "klein" in sizes else None
+        if hit:
+            sizes.remove(hit); s["done"] = True
     # key sessions (long/quality) claim first in the flexible pass
     order = sorted(sessions_list,
                    key=lambda s: {"long": 0, "quality": 1}.get(_session_class(s["kind"]), 2))
@@ -895,12 +995,18 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     long_day = int(cfg.get("long_day", 6))
     # include the 2 days BEFORE this week: recovery doesn't stop at Monday
     overrides = db.get_overrides((monday - dt.timedelta(days=2)).isoformat(), sunday.isoformat())
+    seconds = db.get_seconds(monday.isoformat(), sunday.isoformat())
+    n_strength = quota["sports"].get("strength", 0)
+    race_week = bool(ph and ph.get("is_race_week"))
+    sec_plan = _planned_seconds(template, n_strength, race_week)
     day_sum = _day_summary(16)
     rest_budget = max(1, int(cfg.get("rest_days", 1)))
 
     def status(d: dt.date) -> str:
         """'long' / 'quality' / 'rest' / 'other' for any day — done > override > template."""
         iso = d.isoformat()
+        if iso in fixed:
+            return "rest" if fixed[iso][0] == "rest" else _cls(fixed[iso][0])
         if iso in day_sum:
             r = day_sum[iso]
             return "rest" if r.get("recovery_only") else _cls(r["kind"])
@@ -911,6 +1017,8 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
 
     fixed: dict[str, tuple[str, str]] = {}
     free: list[dt.date] = []
+    covered: list[tuple[str, str]] = []        # run / bike / swim sessions that are settled
+    have: list[tuple[int, str]] = []           # (weekday, size) of settled strength
     for i in range(7):
         d = monday + dt.timedelta(days=i)
         iso = d.isoformat()
@@ -920,23 +1028,46 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         is_free = d > today and iso != anchor_date and iso not in day_sum and not user_edit
         if is_free:
             free.append(d)
-        elif iso in day_sum:
+        plan = ((overrides[iso]["kind"], overrides[iso]["sport"], overrides[iso]["title"]) if iso in overrides
+                else template[i][:3])
+        so = seconds.get(iso)
+        sec = ((so["kind"], so["sport"], so["title"]) if so else
+               None if is_free or plan[0] == "rest" or plan[1] == "strength" else sec_plan.get(i))
+        if is_free and so and so.get("auto"):
+            sec = None                          # the plan's own second session moves along
+        if sec and sec[0] == "none":
+            sec = None
+        still_open: list[tuple] = [sec] if sec else []
+        if iso in day_sum:
             r = day_sum[iso]
-            fixed[iso] = ("rest" if r.get("recovery_only") else r["kind"], r["primary_sport"])
-        elif d < today:
-            fixed[iso] = ("rest", "run")
-        elif iso in overrides:
-            fixed[iso] = (overrides[iso]["kind"], overrides[iso]["sport"])
-        else:
-            fixed[iso] = (template[d.weekday()][0], template[d.weekday()][1])
+            r_main, sec_done = _split_done(r, plan, sec, d == today)
+            fixed[iso] = (plan[:2] if r_main is None else
+                          ("rest" if r_main.get("recovery_only") else r_main["kind"], r_main["primary_sport"]))
+            covered += [x for x in r["sessions"] if x[1] != "strength"]
+            size = _size_done(r["by_sport"].get("strength", {}).get("dur", 0))
+            if size:
+                have.append((i, size))
+            if d < today or sec_done or (sec and sec[1] in r["by_sport"]):
+                still_open = []
+            if r_main is None:                  # gym first, today's main session is still to come
+                still_open.append(plan)
+        elif not is_free:
+            fixed[iso] = ("rest", "run") if d < today else plan[:2]
+            still_open = [] if d < today else still_open + [plan]
+        for x in still_open:
+            if x[0] == "rest":
+                continue
+            if x[1] == "strength":
+                have.append((i, _size(x[2])))
+            else:
+                covered.append(x[:2])
 
-    # consume ideal sessions already covered by fixed TRAINING days.
-    # A rest day covers nothing — before, it silently "ate" the easy run.
-    remaining = _ideal_sessions(quota, goal["sport"])
-    covered = [x for iso, f in fixed.items() for x in (day_sum[iso]["sessions"] if iso in day_sum else [f])]
+    # consume ideal sessions already covered. A rest day covers nothing. Strength has its
+    # own count: one big session, the rest small (a second big one covers a small one).
+    remaining = [x for x in _ideal_sessions(quota, goal["sport"]) if x[1] != "strength"]
+    need_big = n_strength >= 1 and not any(z == "groß" for _, z in have)
+    need_small = 0 if race_week else max(0, n_strength - 1 - (len(have) - (0 if need_big else 1)))
     for kind, sport in covered:
-        if kind == "rest":
-            continue
         cls = _cls(kind)
         idx = next((i for i, (k, s) in enumerate(remaining) if _cls(k) == cls and s == sport), None)
         if idx is None:
@@ -1000,39 +1131,51 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
             remaining.remove(sess)
             remaining.append(("easy" if sess[1] == "run" else "endurance", sess[1]))
 
-    # rest days: honour the weekly rest budget, and put them where recovery
-    # matters most — the day after the long run, then after a hard day
     unassigned = [d for d in free if d not in assign]
     rests_fixed = sum(1 for k, _ in fixed.values() if k == "rest")
-    n_rest = max(rest_budget - rests_fixed, len(unassigned) - len(remaining))
-    n_rest = max(0, min(n_rest, len(unassigned)))
+    # easy sessions: runs first for a run goal, surplus is dropped
+    remaining.sort(key=lambda s: 0 if s[1] == goal.get("sport") or s[1] == "run" else 1)
+    may_second = [d.weekday() for d in free
+                  if d.isoformat() not in seconds or seconds[d.isoformat()].get("auto")]
 
     def need(d: dt.date) -> int:
         prev = d - dt.timedelta(1)
         return 3 if prev in longs else 2 if prev in hard else 0
 
-    for d in sorted(unassigned, key=lambda d: (-need(d), d))[:n_rest]:
-        assign[d] = ("rest", "run")
-    open_days = [d for d in free if d not in assign]
+    def fill(big_own: bool) -> tuple[dict[dt.date, tuple[str, str]], dict[int, tuple], bool]:
+        """The rest of the week, big strength on its own day or as a second session.
+        → (days, second sessions, big strength placed)"""
+        days, open_, placed_big = dict(assign), list(unassigned), not need_big
+        if need_big and big_own:             # never the day before a hard or long session
+            ok = [d for d in open_ if (d + dt.timedelta(1)) not in hard]
+            ok.sort(key=lambda d: (any(abs(d.weekday() - wd) == 1 for wd, _ in have), d))
+            if ok and len(open_) > max(0, rest_budget - rests_fixed):
+                days[ok[0]] = ("strength", "strength"); open_.remove(ok[0]); placed_big = True
+        # rest days: honour the weekly rest budget, and put them where recovery
+        # matters most — the day after the long run, then after a hard day
+        n_rest = max(rest_budget - rests_fixed, len(open_) - len(remaining))
+        for d in sorted(open_, key=lambda d: (-need(d), d))[:max(0, min(n_rest, len(open_)))]:
+            days[d] = ("rest", "run"); open_.remove(d)
+        for d, sess in zip(open_, remaining):
+            days[d] = sess
+        rows = {dt.date.fromisoformat(iso).weekday(): f for iso, f in fixed.items()}
+        rows.update({d.weekday(): s for d, s in days.items()})
+        sec = _place_second(rows, ([] if placed_big else ["groß"]) + ["klein"] * need_small,
+                            may_second, {wd for wd, _ in have})
+        return days, sec, placed_big or any(x[2] == "Kraft groß" for x in sec.values())
 
-    # remaining easy / strength sessions — runs first for a run goal; strength
-    # avoids the day before a long run or hard session. Surplus is dropped.
-    remaining.sort(key=lambda s: 0 if s[1] == goal.get("sport") or s[1] == "run" else 1)
-    keep = remaining[:len(open_days)]          # what fits (runs survive first)
-    # place the constrained ones first: strength wants a day NOT before long/hard
-    for sess in sorted(keep, key=lambda s: 0 if s[1] == "strength" else 1):
-        if sess[1] == "strength":
-            ok = [d for d in open_days if (d + dt.timedelta(1)) not in hard]
-            target = (ok or open_days)[0]
-        else:
-            target = open_days[0]
-        assign[target] = sess; open_days.remove(target)
-    for d in open_days:
-        assign[d] = ("rest", "run")
+    # own day if that costs no run, else as a second session, else own day after all
+    easy_runs = sum(1 for s in remaining if s[1] == "run")
+    own_first = len(unassigned) - max(0, rest_budget - rests_fixed) > easy_runs
+    options = [fill(own_first), fill(not own_first)]
+    assign, new_seconds, _ = next((o for o in options if o[2]), options[0])
 
     for d, (kind, sport) in assign.items():
         kd = SESSION_DEF.get((kind, sport)) or SESSION_DEF[("rest", "run")]
         db.set_override(d.isoformat(), kd[1], kd[0], kd[2], kd[3], auto=True)
+        if d.weekday() in may_second:
+            x = new_seconds.get(d.weekday(), ("none", "strength", "", "leicht"))
+            db.set_second(d.isoformat(), x[1], x[0], x[2], x[3], auto=True)
 
     result = build()
     result["rebalanced"] = True
@@ -1098,12 +1241,15 @@ def _day_summary(n_days: int = 9) -> dict[str, dict[str, Any]]:
             "name": a.get("name"), "hard": dur > 0 and z45 / dur > 0.2, "long": dur > 5400,
             "recovery": _is_recovery(st, dur), "z45": z45,
             "label": TYPE_DE.get(st) or SPORT_DE.get(a["sport"], a["sport"])})
-    out: dict[str, dict[str, Any]] = {}
-    for d, acts in by.items():
-        primary = max(acts, key=lambda x: x["dur"])
-        hard = any(x["hard"] for x in acts)
-        long = any(x["long"] for x in acts)
-        out[d] = {
+    return {d: _sum_acts(acts) for d, acts in by.items()}
+
+
+def _sum_acts(acts: list[dict[str, Any]]) -> dict[str, Any]:
+    primary = max(acts, key=lambda x: x["dur"])
+    hard = any(x["hard"] for x in acts)
+    long = any(x["long"] for x in acts)
+    return {
+            "acts": acts,
             "primary_sport": primary["sport"],
             "kind": "quality" if hard else "long" if long else "other",
             "count": len(acts),
@@ -1122,7 +1268,23 @@ def _day_summary(n_days: int = 9) -> dict[str, dict[str, Any]]:
                          for sp in sorted({x["sport"] for x in acts}, key=lambda sp: sp != primary["sport"])
                          if (xs := [x for x in acts if x["sport"] == sp and not x["recovery"]])],
         }
-    return out
+
+
+def _split_done(r: dict[str, Any], main: tuple, sec: tuple | None,
+                is_today: bool) -> tuple[dict[str, Any] | None, str | None]:
+    """Which recordings of a day belong to the main session and which sport is the second one.
+    (None, sport) = only the second session is done so far, the main one is still open."""
+    sports = [sp for _, sp in r["sessions"]]
+    if sec and sec[1] in sports and sec[1] != main[1]:
+        sp2 = sec[1]
+    elif "strength" in sports and len(sports) > 1 and main[1] != "strength":
+        sp2 = "strength"
+    else:
+        return r, None
+    rest = [x for x in r["acts"] if x["sport"] != sp2]
+    if any(not x["recovery"] for x in rest):
+        return _sum_acts(rest), sp2
+    return (None, sp2) if is_today and main[0] != "rest" else (r, None)
 
 
 def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
@@ -1137,7 +1299,11 @@ def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
         return {"ok": None, "short": "anderer Sport", "text": f"Geplant war {title}, gemacht: {others}."}
     hard_min = round(act["z45"] / 60)
     if sport == "strength":
-        return {"ok": True, "short": "erledigt", "text": "Kraft erledigt."}
+        mins = round(act["dur"] / 60)
+        if _size(title) == "groß" and act["dur"] < BIG_MIN * 60:
+            return {"ok": False, "short": f"nur {mins} min",
+                    "text": f"Kraft groß braucht mindestens {BIG_MIN} min, es waren {mins}."}
+        return {"ok": True, "short": "erledigt", "text": f"Kraft erledigt, {mins} min."}
     if kind in ("quality", "opener"):
         if hard_min >= 8:
             return {"ok": True, "short": "Reiz gesetzt",
@@ -1213,6 +1379,8 @@ def _fill_from_week(days: list[dict[str, Any]], sports: list[str]) -> dict[str, 
         if d["kind"] == "rest":
             continue
         planned[d["sport"]] = planned.get(d["sport"], 0.0) + _dist_mid_km(d.get("detail", {}).get("dist", ""))
+    for x in (d["second"] for d in days if d.get("second")):
+        planned[x["sport"]] = planned.get(x["sport"], 0.0) + _dist_mid_km(x["detail"].get("dist", ""))
     return _fill_bars(sports, planned)
 
 
@@ -1265,6 +1433,8 @@ def build() -> dict[str, Any]:
     ctx = {"paces": _run_paces(goal), "long_km": None, "ftp": analytics.estimate_ftp()}
 
     overrides = db.get_overrides(monday.isoformat(), (monday + dt.timedelta(days=13)).isoformat())
+    seconds = db.get_seconds(monday.isoformat(), (monday + dt.timedelta(days=13)).isoformat())
+    n_strength = (cfg.get("sessions") or {}).get("strength", 0)
 
     kind, sport, title, intensity = template[wd]
     note = None
@@ -1301,11 +1471,14 @@ def build() -> dict[str, Any]:
         phase = ph["phase"] if ph else None
         tmpl = tmpl_for(ph)          # this week's layout (next week may differ: ramp/recovery)
         if phase:
-            adj = {r[0]: r[1:] for r in _phase_week(tmpl, phase, ph.get("is_race_week"))}
+            adj = {r[0]: r[1:] for r in _phase_week(tmpl, phase, ph.get("is_race_week"), n_strength)}
         else:
             adj = {wd: tmpl[wd] for wd in range(7)}
         p_rel = ph.get("rel", 0.8) if ph else 0.8
         p_long = ph.get("long_km") if ph else None
+        sec_plan = _planned_seconds(adj, n_strength, bool(ph and ph.get("is_race_week")))
+        # planned rest days of this week count as budget (taper has more than the usual ones)
+        budget = max(rest_budget, sum(1 for r in adj.values() if r[0] == "rest"))
         # rest already taken this week: a PAST day with nothing logged, OR any day
         # (incl. today) whose only activity is recovery (yoga/mobility) — that counts
         # as the rest day. Once the weekly rest budget is used up, no further rest.
@@ -1373,20 +1546,31 @@ def build() -> dict[str, Any]:
             skipped = False
             moved = False
             check = None
+            pm = ((overrides[iso]["kind"], overrides[iso]["sport"]) if has_ov else adj[i][:2])
+            so = seconds.get(iso)
+            sec = ((so["kind"], so["sport"], so["title"], so["intensity"]) if so else
+                   None if pm[0] == "rest" or pm[1] == "strength" else sec_plan.get(i))
+            if sec and sec[0] == "none":
+                sec = None
+            r_day, sec_done = _split_done(day_sum[iso], pm, sec, d == today) if done else (None, None)
+            done = r_day is not None
             if has_ov and not done and not auto_ov:
                 # the user's own choice → exactly what they picked, at their scale
                 o = overrides[iso]
                 k, sp, tt, inten = o["kind"], o["sport"], o["title"], o["intensity"]
+                if sp == "strength" and k != "rest":
+                    k, sp, tt, inten = STRENGTH[_size(tt)]
                 # picked one of this week's own workouts by name → its real content
                 own = next((w for r in ("q1", "q2") if k == "quality"
                             and (w := _workout(i, k, sp, r)) and w["_title"] == tt), None)
                 base = {x: own[x] for x in ("dur", "dist", "text")} if own else _prescription(sp, k, tt, wctx)
                 detail = _scale_detail(base, o.get("scale") or 1.0)
             elif (past or d == today) and done:
-                r = day_sum[iso]
+                r = r_day
                 sp, k = r["primary_sport"], r["kind"]
                 extra = f" +{r['count'] - 1}" if r["count"] > 1 else ""
-                tt = "Erledigt: " + SPORT_DE.get(sp, sp) + extra
+                size = _size_done(r["by_sport"][sp]["dur"]) if sp == "strength" else None
+                tt = "Erledigt: " + SPORT_DE.get(sp, sp) + (f" {size}" if size else "") + extra
                 inten = "hart" if r["kind"] == "quality" else "mittel" if r["kind"] == "long" else "leicht"
                 names = r["primary_name"] or "absolviert"
                 if r["count"] > 1:
@@ -1449,7 +1633,7 @@ def build() -> dict[str, Any]:
             # No 2nd rest day: if the weekly rest budget is already used up by an
             # earlier (unplanned) rest, don't propose a further rest — offer a light
             # session instead. Applies whatever the source (template or override).
-            if k == "rest" and not past and not done and rest_used >= rest_budget:
+            if k == "rest" and not past and not done and rest_used >= budget:
                 k, sp = "easy", goal_sport
                 tt = "Lockerer Dauerlauf" if sp == "run" else "Rad – Grundlage (GA1)"
                 inten = "leicht"
@@ -1457,7 +1641,25 @@ def build() -> dict[str, Any]:
                 # keep the pace text in front: the watch export reads its targets from it
                 detail["text"] += (" Hier stand ein Ruhetag. Den hattest du diese Woche schon, "
                                    "deshalb eine lockere Einheit. Brauchst du die Pause, nimm sie.")
-            days.append({"day": DAY_NAMES[d.weekday()], "date": iso, "weekday": d.weekday(),
+            second = None
+            if sec_done:
+                dur2 = day_sum[iso]["by_sport"][sec_done]
+                if sec and sec[1] == sec_done:
+                    k2, sp2, t2, i2 = sec
+                else:
+                    k2, sp2, t2, i2 = "strength", "strength", "Kraft klein", "leicht"
+                if sp2 == "strength" and _size_done(dur2["dur"]) == "groß":
+                    t2 = "Kraft groß"
+                second = {"sport": sp2, "kind": k2, "title": t2, "intensity": i2, "done": True, "skipped": False,
+                          "check": _soll_ist(k2, sp2, t2, day_sum[iso], None),
+                          "detail": {"dur": _fmt_dur(dur2["dur"]), "dist": f"{dur2['km']} km" if dur2["km"] else "", "text": ""}}
+            elif sec and not (past and _size(sec[2]) == "klein"):   # a missed small one is no topic
+                k2, sp2, t2, i2 = sec
+                second = {"sport": sp2, "kind": k2, "title": t2, "intensity": i2, "done": False, "skipped": past,
+                          "check": None, "detail": _scale_detail(_prescription(sp2, k2, t2, wctx), scale)}
+            if second:
+                second["edited"] = bool(so) and not so.get("auto")
+            days.append({"day": DAY_NAMES[d.weekday()], "date": iso, "weekday": d.weekday(), "second": second,
                          "sport": sp, "kind": k, "title": tt, "intensity": inten, "edited": edited,
                          "skipped": skipped, "moved": moved,
                          "is_today": d == today, "past": past, "done": done,
@@ -1476,10 +1678,10 @@ def build() -> dict[str, Any]:
     # today's card = today's day in the week (one source of truth, phase-aware)
     tw = next((x for x in week if x["is_today"]), None)
     if tw:
-        today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail", "done", "check")})
+        today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail", "done", "check", "second")})
         if tw["done"]:
             today_s["edited"] = False
-            today_s["note"] = "Für heute erledigt."
+            today_s["note"] = None if tw["second"] and not tw["second"]["done"] else "Für heute erledigt."
         elif y_hard and tw["kind"] in ("quality", "long") and not today_edited:
             # hint only: swapping the session is the athlete's call
             today_s["note"] = "Gestern war hart oder lang. Mit schweren Beinen heute lieber locker."
@@ -1487,7 +1689,8 @@ def build() -> dict[str, Any]:
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal))
     return {"goal": goal, "today": today_s, "week": week, "next_week": next_week,
-            "fill": fill, "warnings": warnings, "missed": _missed_hint(week, template, overrides),
+            "fill": fill, "warnings": warnings, "missed": " ".join(filter(None, (
+                _missed_hint(week, template, overrides), _big_strength_hint(week) if n_strength else None))) or None,
             "has_event": not goal.get("is_default"),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "race_prep": race_prep(goal) if 0 <= (goal.get("days_left") or 99) <= 14 else None}
@@ -1564,6 +1767,25 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     if not goal.get("is_default") and rest_days >= 4:
         warns.append(f"{rest_days} Ruhetage in dieser Woche. So kurz vor einem Event ist das vermutlich zu wenig Training.")
     return warns
+
+
+def _big_strength_hint(week: list[dict[str, Any]]) -> str | None:
+    """Rule: one big strength session every week. Says so when none is done or still planned."""
+    for d in week:
+        for x in (d, d["second"]):
+            if not x or x["sport"] != "strength" or x["kind"] == "rest" or x["skipped"]:
+                continue
+            if not x["done"] and not d["past"] and _size(x["title"]) == "groß":
+                return None
+    if any(_size_done(_done_strength_s(d["date"])) == "groß" for d in week):
+        return None
+    return (f"Kraft groß (mindestens {BIG_MIN} min) fehlt diese Woche noch. Beim Neuverteilen sucht die App "
+            "einen Tag dafür, oder du trägst sie selbst als zweite Einheit ein.")
+
+
+def _done_strength_s(date: str) -> float:
+    return sum(a.get("duration_s") or 0 for a in db.get_activities("strength", since=date)
+               if (a.get("start_time") or "")[:10] == date)
 
 
 def _missed_hint(week: list[dict[str, Any]], template: dict, overrides: dict[str, Any]) -> str | None:

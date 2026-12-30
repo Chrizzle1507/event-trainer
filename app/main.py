@@ -308,6 +308,20 @@ def clear_override(date: str) -> dict[str, Any]:
     return suggestions.build()
 
 
+class SecondIn(BaseModel):
+    date: str
+    sport: str = "strength"
+    kind: str = "strength"      # "none" = no second session on that day
+    title: str = ""
+    intensity: str = "leicht"
+
+
+@app.post("/api/plan/second")
+def set_second(body: SecondIn) -> dict[str, Any]:
+    db.set_second(body.date, body.sport, body.kind, body.title, body.intensity)
+    return suggestions.build()
+
+
 class RebalanceIn(BaseModel):
     week_monday: str | None = None
     anchor_date: str | None = None

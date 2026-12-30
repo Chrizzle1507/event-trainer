@@ -96,6 +96,10 @@ def init_db() -> None:
             );
             """
         )
+        # second session of a day (double day). kind 'none' = deliberately no second one
+        conn.execute("""CREATE TABLE IF NOT EXISTS plan_second (
+            date TEXT PRIMARY KEY, sport TEXT, kind TEXT, title TEXT, intensity TEXT,
+            auto INTEGER DEFAULT 0)""")
         # migrations: add columns if missing
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         if "config" not in cols:
@@ -288,12 +292,26 @@ def set_override(date: str, sport: str, kind: str, title: str, intensity: str,
 def del_override(date: str) -> None:
     with get_conn() as conn:
         conn.execute("DELETE FROM plan_overrides WHERE date = ?", (date,))
+        conn.execute("DELETE FROM plan_second WHERE date = ?", (date,))
+
+
+def set_second(date: str, sport: str, kind: str, title: str, intensity: str, auto: bool = False) -> None:
+    with get_conn() as conn:
+        conn.execute("INSERT OR REPLACE INTO plan_second (date, sport, kind, title, intensity, auto) "
+                     "VALUES (?,?,?,?,?,?)", (date, sport, kind, title, intensity, 1 if auto else 0))
+
+
+def get_seconds(since: str, until: str) -> dict[str, dict[str, Any]]:
+    with get_conn() as conn:
+        return {r["date"]: dict(r) for r in conn.execute(
+            "SELECT * FROM plan_second WHERE date >= ? AND date <= ?", (since, until))}
 
 
 def clear_auto_overrides_since(date: str) -> None:
     """Drop only the plan's own reshuffles (auto) — your edits stay."""
     with get_conn() as conn:
         conn.execute("DELETE FROM plan_overrides WHERE date >= ? AND auto = 1", (date,))
+        conn.execute("DELETE FROM plan_second WHERE date >= ? AND auto = 1", (date,))
 
 
 def clear_overrides_since(date: str) -> None:
@@ -301,6 +319,7 @@ def clear_overrides_since(date: str) -> None:
     new plan doesn't inherit stale edits from the previous one."""
     with get_conn() as conn:
         conn.execute("DELETE FROM plan_overrides WHERE date >= ?", (date,))
+        conn.execute("DELETE FROM plan_second WHERE date >= ?", (date,))
 
 
 def get_overrides(since: str, until: str) -> dict[str, dict[str, Any]]:

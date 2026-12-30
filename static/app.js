@@ -141,6 +141,7 @@ function renderToday(s) {
       ${facts.length || !rest ? `<div class="today-facts">${facts.map(f => `<span>${f}</span>`).join("")}
         ${rest ? "" : `<span class="lvl-t">${lvl(t.intensity)}${cap(t.intensity)}</span>`}</div>` : ""}
       ${det.text ? `<p class="today-text">${cap(det.text)}</p>` : ""}
+      ${t.second ? `<p class="today-second">${t.second.done ? ic("check") : sportIcon(t.second.sport, t.second.kind)}<span>${t.done && !t.second.done ? "Noch offen" : "Dazu"}: <b>${esc(shortTitle(t.second))}</b>${t.second.detail.dur ? `, ${t.second.detail.dur}` : ""}</span></p>` : ""}
       ${t.note ? `<p class="today-note">${t.note}</p>` : ""}
       <div class="today-actions">${act}<button class="ghost" onclick="openDayEditor('${t.date}')">Ändern</button></div>
       <div id="todayMsg" class="msg"></div>
@@ -202,7 +203,14 @@ function dayCard(d) {
       <span class="d-date"><b>${d.is_today ? "Heute" : d.day}</b> ${fmtDateShort(d.date)}${d.edited ? `<span title="von dir geändert" style="margin-left:auto">${ic("edit")}</span>` : ""}</span>
       <span class="d-ic">${sportIcon(d.sport, d.kind)}</span>
       <span class="d-title" lang="de">${esc(shortTitle(d))}</span>
-      <span class="d-meta">${meta}</span>${state}</button>`;
+      <span class="d-meta">${meta}</span>${state}${secondRow(d.second)}</button>`;
+}
+
+// second session of the day, with its own state
+function secondRow(x) {
+  if (!x) return "";
+  const warn = x.check && x.check.ok === false;
+  return `<span class="d-second ${x.done ? (warn ? "warn" : "ok") : ""} ${x.skipped ? "skipped" : ""}" title="${esc(x.check?.text || x.detail.text || "")}">${x.done && !warn ? ic("check") : sportIcon(x.sport, x.kind)}<span><b>${esc(shortTitle(x))}</b> ${warn ? esc(x.check.short) : x.detail.dur || ""}</span></span>`;
 }
 
 const SESSION_MENU = {
@@ -224,10 +232,11 @@ const SESSION_MENU = {
     { kind: "quality", title: "Schwimm-Intervalle", intensity: "hart" },
   ],
   strength: [
-    { kind: "strength", title: "Kraft / Gym", intensity: "mittel" },
-    { kind: "strength", title: "Core / Stabi", intensity: "leicht" },
+    { kind: "strength", title: "Kraft groß", intensity: "mittel" },
+    { kind: "strength", title: "Kraft klein", intensity: "leicht" },
   ],
 };
+const SECOND_MENU = [["strength", 0], ["strength", 1], ["run", 0], ["bike", 0], ["swim", 0]].map(([sp, i]) => ({ sport: sp, ...SESSION_MENU[sp][i] }));
 const findDay = date => [...(lastSuggest?.week || []), ...(lastSuggest?.next_week || [])].find(x => x.date === date);
 function openDayEditor(date) {
   const d = findDay(date), det = d?.detail || {};
@@ -239,16 +248,22 @@ function openDayEditor(date) {
     if (d.check) html += `<p class="day-now muted">${esc(d.check.text)}</p>`;
   }
   if (canPush(d)) html += `<button class="wide-btn" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}An Uhr senden</button><div id="pushMsg" class="msg"></div>`;
-  if (d && !d.past && !d.done && d.kind !== "rest") {
+  if (d && !d.past && !d.done && d.kind !== "rest" && d.sport !== "strength") {
     html += `<h3>Dauer</h3><div class="scale-row">
         <button class="ghost" onclick='shortenTo("${date}",40)'>unter 45 min</button>
         <button class="ghost" onclick='shortenTo("${date}",55)'>unter 1 h</button>
         <button class="ghost" onclick='applyScale("${date}",1)'>normal</button>
         <button class="ghost" onclick='applyScale("${date}",1.3)'>länger</button></div>`;
   }
+  if (d && (d.second || !d.past)) {
+    const x = d.second, set = (o, inner) => `<button onclick='setSecond("${date}",${JSON.stringify(o)})'>${inner}</button>`;
+    html += `<h3>Zweite Einheit</h3>${x ? `<p class="day-now"><b>${esc(shortTitle(x))}</b>${x.detail.dur ? `, ${x.detail.dur}` : ""}<br>${esc(x.check?.text || x.detail.text || "")}</p>` : ""}`;
+    if (!d.past && !x?.done) html += `<div class="opts">${SECOND_MENU.filter(o => o.sport !== d.sport && o.title !== x?.title)
+      .map(o => set(o, sportIcon(o.sport, o.kind) + o.title + lvl(o.intensity))).join("")}${x ? set({ kind: "none" }, ic("x") + "Keine zweite Einheit") : ""}</div>`;
+  }
   html += `<h3>Stattdessen</h3><div class="opts">${opt("run", { kind: "rest", title: "Ruhetag / Pause", intensity: "leicht" })}
     ${["run", "bike", "swim", "strength"].map(sp => SESSION_MENU[sp].map(o => opt(sp, o)).join("")).join("")}</div>
-    ${d?.edited ? `<button class="ghost wide-btn" onclick="resetOverride('${date}')">Zurück zum Plan</button>` : ""}`;
+    ${d?.edited || d?.second?.edited ? `<button class="ghost wide-btn" onclick="resetOverride('${date}')">Zurück zum Plan</button>` : ""}`;
   $("#dayModalContent").innerHTML = html;
   $("#dayModal").classList.remove("hidden");
   $("#dayModal .modal-card").scrollTop = 0;
@@ -267,6 +282,12 @@ async function pushWorkout(date, btn, msgId) {
 async function applyOverride(date, o) {
   lastAnchorDate = date;
   const r = await api("/api/plan/override", { method: "POST", body: JSON.stringify({ date, ...o }) });
+  $("#dayModal").classList.add("hidden");
+  renderSuggest(r);
+}
+async function setSecond(date, o) {
+  lastAnchorDate = date;
+  const r = await api("/api/plan/second", { method: "POST", body: JSON.stringify({ date, ...o }) });
   $("#dayModal").classList.add("hidden");
   renderSuggest(r);
 }
@@ -713,7 +734,7 @@ function cfgEditorHTML(cfg, opts = {}) {
     + row("run", "Läufe", 0, 6, s.run ?? 2)
     + row("bike", "Rad", 0, 6, s.bike ?? 2)
     + row("swim", "Schwimmen", 0, 4, s.swim ?? 1)
-    + row("strength", "Kraft", 0, 4, s.strength ?? 1)
+    + row("strength", "Kraft", 0, 2, Math.min(2, s.strength ?? 1))
     + row("rest", "Pausentage", 1, 4, cfg.rest_days ?? 1)
     + `<label class="cfg-row">Longrun-Tag
         <select data-cfg="long_day"><option value="6" ${ld === 6 ? "selected" : ""}>Sonntag</option>
@@ -731,19 +752,21 @@ function cfgEditorHTML(cfg, opts = {}) {
   }
   return html + `<div class="cfg-cap" data-cap>${capacityText(cfg, opts.event)}</div>
     <div class="cfg-note muted">Pro Woche plant der Trainer eine harte Laufeinheit und, wenn Rad dabei ist, eine harte auf der Rolle.
-      In Entlastungswochen entfällt die harte Laufeinheit.</div>`;
+      In Entlastungswochen entfällt die harte Laufeinheit.
+      Kraft einmal heißt eine große Einheit mit mindestens 45 min an einem eigenen Tag. Bei zweimal kommt eine kleine als zweite Einheit an einem Trainingstag dazu, die ausfallen darf.</div>`;
 }
 // what fits into the week — and what silently falls off if it doesn't
 function capacityText(cfg, isEvent) {
   const s = cfg.sessions || {};
   const train = 7 - (cfg.rest_days ?? 1);
   const check = (runs, label) => {
-    const total = runs + (s.bike || 0) + (s.swim || 0) + (s.strength || 0);
+    const own = runs + (s.bike || 0) + (s.swim || 0), total = own + Math.min(1, s.strength || 0);   // small strength needs no day
+    if (own === train && total > train) return `<span class="cap-ok">${label}${own} Einheiten passen auf ${train} Trainingstage. Kraft groß kommt als zweite Einheit dazu.</span>`;
     if (total <= train) return `<span class="cap-ok">${label}${total} Einheiten passen auf ${train} Trainingstage.</span>`;
-    const order = [...Array(s.strength || 0).fill("Kraft"), ...Array(s.swim || 0).fill("Schwimmen"),
+    const order = [...Array(s.swim || 0).fill("Schwimmen"),
       ...Array(Math.max(0, (s.bike || 0) - 1)).fill("lockeres Rad"), ...Array(Math.max(0, runs - 2)).fill("lockerer Lauf")];
-    const drop = order.slice(0, total - train);
-    return `<span class="cap-warn">${label}${total} Einheiten sind zu viel für ${train} Trainingstage. Es fällt weg: <b>${drop.join(", ") || "eine Einheit"}</b>. Mit einem Pausentag weniger passt es.</span>`;
+    const drop = order.slice(0, own - train);
+    return `<span class="cap-warn">${label}${own} Einheiten sind zu viel für ${train} Trainingstage. Es fällt weg: <b>${drop.join(", ") || "eine Einheit"}</b>. Mit einem Pausentag weniger passt es.</span>`;
   };
   let out = check(s.run || 0, "");
   const to = +(cfg.run_ramp_to || 0);
@@ -845,7 +868,7 @@ async function showPlan(id) {
         <span class="vol" style="--v:${(w.hours / maxH).toFixed(3)}"><i></i>${de(w.hours)} h</span>
         <span class="stop-long">${w.long ? `${w.long.km} km<small> am Stück</small>` : ""}</span>
         <span class="stop-key">${key}${w.started ? `${key ? ". " : ""}${w.done_count} von ${w.sessions} erledigt` : ""}</span>${ic("chev")}</button>
-      <div class="stop-days hidden">${w.sessions_list.map(s => `<div class="sess ${s.done ? "is-done" : ""}"><span class="dow">${s.day}</span>${sportIcon(s.sport, s.rest ? "rest" : s.kind)}
+      <div class="stop-days hidden">${w.sessions_list.map(s => `<div class="sess ${s.done ? "is-done" : ""}"><span class="dow">${s.second ? "" : s.day}</span>${sportIcon(s.sport, s.rest ? "rest" : s.kind)}
         <div>${s.rest ? `<span class="muted">Ruhetag</span>` : `<b>${esc(s.title.replace(/^Rad – /, ""))}</b> <span class="muted">${[s.dist, s.dur].filter(Boolean).join(", ")}</span><p>${cap(s.text || "")}</p>`}</div></div>`).join("")}</div></div>`;
   }).join("");
   view.innerHTML = `<div class="plan-top">
@@ -856,8 +879,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=38" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=38" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=39" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=39" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {
