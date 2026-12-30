@@ -55,8 +55,8 @@ def generate_plan(sport: str, event_date: str, target_km: float,
     which made the current week ALWAYS week 1 (= Base) and recovery never arrive."""
     today = dt.date.today()
     ev = dt.date.fromisoformat(event_date)
-    if (ev - today).days <= 0:
-        return {"error": tr("The event is today or in the past.")}
+    if ev < today:
+        return {"error": tr("The event is over.")}
 
     start = dt.date.fromisoformat(start_date) if start_date else today
     first_monday = start - dt.timedelta(days=start.weekday())

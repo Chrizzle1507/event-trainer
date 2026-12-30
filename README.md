@@ -7,33 +7,27 @@ life gets in the way: skip a day, swap a session or reshuffle the rest of the we
 Everything runs on your own computer. There is no account and no server.
 The interface speaks English and German (switch it in the settings).
 
-![Start page with today's session, the week, weekly volume, form and the last 12 weeks](docs/today.png)
+![Start page with today's session, the week, weekly volume, form and the last 12 weeks](docs/today.webp)
 
 ## What it does
 
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
-- **Plan**: periodised plan for a run, ride or triathlon (base, build, peak, taper) with recovery weeks,
-  a realistic check of your goal time and a race-day plan with splits and fuelling
-- **Training without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). Blocks of three
-  building weeks and one easier week. A session only gets harder once you have completed the last one,
-  and goes back a step if you leave it out twice
-- **Analysis**: VO₂max from Garmin with history, easy pace at the same pulse, long run stability,
-  power curve, fitness and fatigue, estimated race times, personal bests, kilometres of your shoes and
-  bikes (from the gear list in Garmin Connect)
+- **Plan**: week by week up to a run, ride or triathlon, with a check of your goal time, a race-day plan
+  and an easy way back in the days after the race
+- **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
+  only after you have completed the last one
+- **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
+- **Analysis**: VO₂max from Garmin, how far you can already hold your goal pace, easy pace at the same pulse,
+  long run stability, power curve, fitness and fatigue, race times, kilometres of your shoes and bikes
 - **Map**: heat map of your routes
-- **To the watch**: sends planned runs and rides as structured workouts to your Garmin calendar, only when you click
-
-## Screenshots
-
-All training data in these pictures is made up.
+- **To the watch**: sends runs and rides to your Garmin calendar when you click, every step with a length
+  and a target pace or power
 
 | Plan | Analysis |
 | --- | --- |
-| ![Training plan with phases and weeks up to the race](docs/plan.png) | ![Running analysis with VO₂max and the road to the race](docs/analysis.png) |
+| ![Training plan with phases and weeks up to the race](docs/plan.webp) | ![Running analysis in dark mode](docs/analysis.webp) |
 
-Dark mode:
-
-![Analysis overview in dark mode](docs/dark.png)
+All training data in these pictures is made up.
 
 ## Requirements
 
@@ -115,23 +109,25 @@ line, save it as `<code>.json` and add the language to `NAMES` in `app/i18n.py`.
 
 ```
 app/
-  main.py          API and page
-  suggestions.py   today, week and full plan: sessions, reshuffling, hints
+  main.py          API and pages
+  suggestions.py   today, the week and the full plan, reshuffling, hints
+  workouts.py      the sessions themselves, with paces, watts and exercises
   planner.py       phases, weekly volume, recovery weeks
+  focus.py         training without an event
+  recovery.py      the days after a race
+  race.py          goal check and race-day plan
   analytics.py     training load, race predictions, zones, personal bests
   insights.py      analysis pages and the graphics on the start page
   garmin_sync.py   Garmin sign-in, sync and sending workouts
   fit_import.py    CSV and FIT import
-  i18n.py          languages
-  locales/         translations
+  i18n.py          languages, translations in locales/
   db.py            SQLite storage
-templates/index.html
+templates/         index.html
 static/            app.js, style.css, graphics
-docs/              screenshots
 ```
 
 Built with FastAPI, SQLite and plain JavaScript, without a build step.
 
 ## License
 
-[MIT](LICENSE). The scroll engine in `static/vendor/scrollcraft` has its own [MIT license](static/vendor/scrollcraft/LICENSE).
+[MIT](LICENSE). The base styles are adapted from scroll-craft by Nate Herk, also MIT.

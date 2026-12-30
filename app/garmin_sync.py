@@ -14,7 +14,7 @@ from typing import Any
 
 from garminconnect import Garmin
 
-from . import db, focus
+from . import analytics, db, focus
 from .i18n import tr
 
 TOKEN_DIR = Path(__file__).resolve().parent.parent / "data" / ".garmin_token"
@@ -440,7 +440,54 @@ def _minutes(s: str) -> int:
     return int(m[0]) if m else 0
 
 
+def _aim(step, pace: str | None, slower: tuple[int, int] | None = None):
+    """Give a run step its pace range: ±3 % around `pace`, or from pace+a to pace+b seconds per km."""
+    mps = _pace_mps(pace) if pace else None
+    if mps:
+        step.targetType, step.targetValueOne, step.targetValueTwo = _pace_target(pace)
+        if slower:
+            sec = 1000 / mps
+            step.targetValueOne, step.targetValueTwo = round(1000 / (sec + slower[1]), 3), round(1000 / (sec + slower[0]), 3)
+    return step
+
+
+WARM, JOG, SLOW = (-10, 45), (0, 120), (10, 60)      # seconds per km around the easy pace
+
+
+def _over(step, meters: float):
+    """The same step, but it ends after a distance instead of a time."""
+    step.endCondition = {"conditionTypeId": 3, "conditionTypeKey": "distance", "displayOrder": 3, "displayable": True}
+    step.endConditionValue = meters
+    return step
+
+
+def _steps_for_long_run(km: float, text: str, paces: dict) -> list:
+    """Long run with its faster part, read from the text. The kilometres add up to the planned distance."""
+    from garminconnect.workout import create_distance_interval_step, create_recovery_step, create_repeat_group
+    E, I = paces.get("E"), paces.get("I")
+    fast = [m.group(1) for m in _re.finditer(r"(\d:\d\d)/km", text)]
+    run = lambda dist, pace, pos: _aim(create_distance_interval_step(round(dist * 1000), pos), pace)
+    jog = lambda dist, pos: _aim(_over(create_recovery_step(1, pos), round(dist * 1000)), E)
+    if m := _re.search(r"(\d+)×(\d+) km (?:at|@)", text):                 # blocks with easy kilometres in between
+        n, block = int(m[1]), int(m[2])
+        rest = next((r for r in (2, 1) if km - n * (block + r) >= 1), None)
+        if rest:
+            return [run(km - n * (block + rest), E, 1), create_repeat_group(n, [run(block, fast[0], 1), jog(rest, 2)], 2)]
+    elif m := _re.search(r"(\d+) km @ .*? then (\d+) km @", text):          # two paces one after the other
+        first, second = int(m[1]), int(m[2])
+        if km - first - second >= 2:
+            return [run(km - first - second, E, 1), run(first, fast[0], 2), run(second, fast[1], 3)]
+    elif m := _re.search(r"last (\d+) km", text) or _re.search(r"km (\d+)–\d+ ", text):
+        last = int(m[1]) if m[0].startswith("last") else km - int(m[1])
+        if 0 < last <= km - 2 and fast:
+            return [run(km - last, E, 1), run(last, fast[-1], 2)]
+    elif m := _re.search(r"(\d+)×(\d+) m strides", text):
+        return [run(km, E, 1), create_repeat_group(int(m[1]), [run(int(m[2]) / 1000, I, 1), _aim(create_recovery_step(60, 2), E, JOG)], 2)]
+    return [run(km, E, 1)]
+
+
 def _steps_for_run(session: dict, paces: dict) -> list:
+    """Every step gets a length and a pace. Without known paces, and uphill, only the length."""
     from garminconnect.workout import (
         create_warmup_step, create_cooldown_step, create_distance_interval_step,
         create_interval_step, create_recovery_step, create_repeat_group)
@@ -448,65 +495,76 @@ def _steps_for_run(session: dict, paces: dict) -> list:
     det = session.get("detail", {}) or {}
     text = det.get("text", "") or ""
     title = session.get("title", "") or ""
-    E, T, I, MP = ((paces or {}).get(k) for k in ("E", "T", "I", "MP"))    # unknown pace → step without a target
+    paces = paces or {}
+    E, T, I = (paces.get(k) for k in ("E", "T", "I"))
 
-    def paced(step, pace):
-        tt, lo, hi = _pace_target(pace)
-        if tt:
-            step.targetType = tt
-            step.targetValueOne = lo
-            step.targetValueTwo = hi
-        return step
+    if kind == "long":
+        return _steps_for_long_run(_mid_num(det.get("dist", "")) or 15, text, paces)
+    if kind in ("easy", "recovery"):
+        km = _mid_num(det.get("dist", "")) or 8
+        return [_aim(create_distance_interval_step(km * 1000, 1), E, SLOW if kind == "recovery" else None)]
 
-    # easy / recovery / long → one steady step at the right pace
-    if kind in ("easy", "recovery", "long"):
-        km = _mid_num(det.get("dist", "")) or (15 if kind == "long" else 8)
-        return [paced(create_distance_interval_step(km * 1000, 1), MP if kind == "long" and ("at MP" in title or "MP blocks" in title) else E)]
-
-    # quality → warmup + main set + cooldown
-    steps = [create_warmup_step(15 * 60, 1)]
-    order = 2
+    # quality → warm-up + main set + cool-down
+    wu, cd = _re.search(r"(\d+) min warm-up", text), _re.search(r"(\d+) min cool-down", text)
+    steps = [_aim(create_warmup_step((int(wu[1]) if wu else 15) * 60, 1), E, WARM)]
     interval_type = any(w in title for w in ("nterval", "VO₂", "Yasso", "Mile", "800", "400", "1000")) \
         or "000 m" in text
     ppace = I if interval_type else T
-    pm = _re.search(r"\((\d+:\d\d)\s*/km\)", text) or _re.search(r"@\s*(\d+:\d\d)", text)
+    pm = _re.search(r"\((\d+:\d\d)\s*/km\)", text) or _re.search(r"@\s*(\d+:\d\d)", text) 
     if pm:
         ppace = pm.group(1)
+    elif pm := _re.search(r"pace (\d+):(\d\d)–(\d+):(\d\d)", text):       # a range → its middle
+        a, b, c, d = map(int, pm.groups())
+        ppace = analytics._fmt_pace((a * 60 + b + c * 60 + d) / 2)
+
     def work(val: str, unit: str, pace, pos: int = 1):
         step = (create_interval_step(int(val) * 60, pos) if unit == "min" else create_interval_step(int(val), pos) if unit == "s"
                 else create_distance_interval_step(int(val) * (1000 if unit == "km" else 1), pos))
-        return paced(step, pace)
+        return _aim(step, pace)
 
-    recm = _re.search(r"(\d+)(?:[–\-]\d+)?\s*min\s*jog", text)
-    recs = _re.search(r"(\d+)(?:[–\-]\d+)?\s*s\s*jog", text)
-    rec_s = int(recm.group(1)) * 60 if recm else int(recs.group(1)) if recs else 120
+    def jog(val: str, unit: str, pos: int = 2):
+        step = create_recovery_step(int(val) * (60 if unit == "min" else 1), pos)
+        return _aim(_over(step, int(val)) if unit == "m" else step, E, JOG)
+
     unit = r"(\d+)(?:[–\-]\d+)?\s*(min|km|m|s)\b"
+    rec = _re.search(r"(\d+)(?:[–\-]\d+)?\s*(min|m|s) (?:jog|easy)", text)
+    rec = rec.groups() if rec else ("2", "min")
     sets = _re.search(r"(\d+)×\((\d+)×" + unit + r"\)", text)                       # 3×(4×400 m)
     pair = _re.search(r"(\d+)×\(" + unit + r"([^/]*)/\s*" + unit + r"([^)]*)\)", text)   # 5×(1 km fast / 1 km steady)
     reps = _re.findall(r"(\d+)\s*[×x]\s*" + unit, text)
-    if "strides · then" in text:                    # the strides only wake up the legs, the efforts come after
-        reps = reps[1:]
+    if "strides · then" in text:                    # the strides wake up the legs, the efforts come after
+        n, val, u = reps.pop(0)
+        steps.append(create_repeat_group(int(n), [work(val, u, I), jog("60", "s")], 2))
+    order = len(steps) + 1
+    cooldown = True
     if sets:
         n, k, val, u = sets.groups()
-        inner = create_repeat_group(int(k), [work(val, u, ppace), create_recovery_step(90, 2)], 1)
-        steps.append(create_repeat_group(int(n), [inner, create_recovery_step(180, 2)], order))
+        between = _re.search(r"(\d+) min between", text)
+        inner = create_repeat_group(int(k), [work(val, u, ppace), jog(*rec)], 1)
+        steps.append(create_repeat_group(int(n), [inner, jog(between[1] if between else "3", "min")], order))
     elif pair:
         n, v1, u1, t1, v2, u2, t2 = pair.groups()
         p1, p2 = (_re.search(r"\d:\d\d", t) for t in (t1, t2))
-        steps.append(create_repeat_group(int(n), [work(v1, u1, p1 and p1.group()), work(v2, u2, p2 and p2.group(), 2)], order))
+        steps.append(create_repeat_group(int(n), [work(v1, u1, p1.group() if p1 else ppace),
+                                                  jog(v2, u2) if "easy" in t2 else work(v2, u2, p2 and p2.group(), 2)], order))
     elif reps:
         n, val, u = reps[0]
         uphill = "uphill" in text                   # pace says nothing on a climb
-        steps.append(create_repeat_group(int(n), [work(val, u, None if uphill else ppace), create_recovery_step(rec_s, 2)], order))
+        steps.append(create_repeat_group(int(n), [work(val, u, None if uphill else ppace), jog(*rec)], order))
+    elif m := _re.search(r"over the last (\d+) min", text):         # easy first, the fast part is the end
+        easy_min = max(10, _minutes(det.get("dur", "")) - int(m[1]))
+        steps = [_aim(create_warmup_step(easy_min * 60, 1), E, WARM), work(m[1], "min", ppace, 2)]
+        cooldown = False
     else:   # one block without a break, as long as the text says
-        blk = _re.search(r"(?:·|last)\s*" + unit, text)
+        blk = _re.search(r"·\s*" + unit, text)
         steps.append(work(*(blk.groups() if blk else ("20", "min")), ppace, order))
-    order += 1
-    steps.append(create_cooldown_step(10 * 60, order))
+    if cooldown:
+        steps.append(_aim(create_cooldown_step((int(cd[1]) if cd else 10) * 60, order + 1), E, WARM))
     return steps
 
 
 def _steps_for_bike(session: dict, ftp: int | None) -> list:
+    """Every step gets a length and watts. Without a known FTP only the length."""
     from garminconnect.workout import (
         create_warmup_step, create_cooldown_step, create_interval_step,
         create_recovery_step, create_repeat_group)
@@ -516,14 +574,13 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
 
     def powered(step, lo, hi):
         if ftp:
-            tt, wl, wh = _power_target(ftp, lo, hi)
-            step.targetType = tt
-            step.targetValueOne = wl
-            step.targetValueTwo = wh
+            step.targetType, step.targetValueOne, step.targetValueTwo = _power_target(ftp, lo, hi)
         return step
 
     if kind in ("endurance", "long"):
         return [powered(create_interval_step(mins * 60, 1), 0.56, 0.75)]
+    if kind == "recovery":
+        return [powered(create_interval_step(mins * 60, 1), 0.3, 0.55)]
 
     # quality → read the structure from the session text (reps, sets, watts)
     text = det.get("text", "") or ""
@@ -536,8 +593,10 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
             step.targetValueOne, step.targetValueTwo = watts[i]
         return step
 
+    easy = lambda seconds, pos=2: powered(create_recovery_step(seconds, pos), .4, .55)
+    cooldown = lambda pos: powered(create_cooldown_step(10 * 60, pos), .4, .6)
     wu = _re.search(r"(\d+)\s*min warm-up", text)
-    steps = [create_warmup_step((int(wu.group(1)) if wu else 15) * 60, 1)]
+    steps = [powered(create_warmup_step((int(wu.group(1)) if wu else 15) * 60, 1), .45, .65)]
     m30 = _re.search(r"(\d+)×(\d+)×\((\d+) s[^/]*/\s*(\d+) s", text)            # sets×reps×(work/rest s)
     mou = _re.search(r"(\d+)×(\d+) min \((\d+) min over.*?/\s*(\d+) min under", text)   # over-unders
     mrep = _re.search(r"(\d+)×(\d+) min", text)                                 # N×M min
@@ -547,32 +606,32 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
     if mcad:
         n1, m1, r1, n2, s2, r2, n3, m3, r3 = (int(x) for x in mcad.groups())
         steps += [
-            create_repeat_group(n1, [create_interval_step(m1 * 60, 1), create_recovery_step(r1 * 60, 2)], 2),
-            create_repeat_group(n2, [w_target(create_interval_step(s2, 1), 0), create_recovery_step(r2, 2)], 3),
-            create_repeat_group(n3, [w_target(create_interval_step(m3 * 60, 1), 1), create_recovery_step(r3 * 60, 2)], 4),
-            create_cooldown_step(10 * 60, 5)]
+            create_repeat_group(n1, [powered(create_interval_step(m1 * 60, 1), .56, .75), easy(r1 * 60)], 2),
+            create_repeat_group(n2, [w_target(create_interval_step(s2, 1), 0), easy(r2)], 3),
+            create_repeat_group(n3, [w_target(create_interval_step(m3 * 60, 1), 1), easy(r3 * 60)], 4),
+            cooldown(5)]
         return steps
     if m30:
         sets, reps, ws, rs = (int(x) for x in m30.groups())
         sr = _re.search(r"(\d+) min between", text)
         inner = create_repeat_group(reps, [w_target(create_interval_step(ws, 1)),
-                                           create_recovery_step(rs, 2)], 1)
-        steps.append(create_repeat_group(sets, [inner, create_recovery_step((int(sr.group(1)) if sr else 5) * 60, 2)], 2))
+                                           easy(rs)], 1)
+        steps.append(create_repeat_group(sets, [inner, easy((int(sr.group(1)) if sr else 5) * 60)], 2))
     elif mou:
         n, block, a, b = (int(x) for x in mou.groups())
         inner = create_repeat_group(max(1, block // (a + b)),
-                                    [w_target(create_interval_step(a * 60, 1), 0),
-                                     w_target(create_interval_step(b * 60, 2), 1)], 1)
-        steps.append(create_repeat_group(n, [inner, create_recovery_step(3 * 60, 2)], 2))
+                                    [w_target(create_interval_step(a * 60, 1), 0) if len(watts) > 1 else powered(create_interval_step(a * 60, 1), 1.0, 1.08),
+                                     w_target(create_interval_step(b * 60, 2), 1) if len(watts) > 1 else powered(create_interval_step(b * 60, 2), .88, .95)], 1)
+        steps.append(create_repeat_group(n, [inner, easy(3 * 60)], 2))
     elif mrep:
         n, mm = int(mrep.group(1)), int(mrep.group(2))
         rec = _re.search(r"\((\d+) min easy\)", text)
         steps.append(create_repeat_group(n, [w_target(create_interval_step(mm * 60, 1)),
-                                             create_recovery_step((int(rec.group(1)) if rec else 5) * 60, 2)], 2))
+                                             easy((int(rec.group(1)) if rec else 5) * 60)], 2))
     else:   # unknown structure → classic sweetspot block
         work = powered(create_interval_step(10 * 60, 1), 0.88, 0.94)
-        steps.append(create_repeat_group(3, [work, create_recovery_step(5 * 60, 2)], 2))
-    steps.append(create_cooldown_step(10 * 60, 3))
+        steps.append(create_repeat_group(3, [work, easy(5 * 60)], 2))
+    steps.append(cooldown(3))
     return steps
 
 

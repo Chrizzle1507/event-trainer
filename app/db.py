@@ -247,6 +247,7 @@ def route_count() -> int:
 
 # best splits per activity (filled by analytics.best_efforts), dropped when a series changes
 split_cache: dict[int, dict[str, float]] = {}
+stretch_cache: dict[tuple[int, int], float] = {}      # (activity, pace) → km, see insights.at_pace
 
 
 def get_series(activity_id: int) -> dict | None:
@@ -263,6 +264,8 @@ def set_series(activity_id: int, data: dict) -> None:
             (activity_id, json.dumps(data)),
         )
     split_cache.pop(activity_id, None)
+    for k in [k for k in stretch_cache if k[0] == activity_id]:
+        del stretch_cache[k]
 
 
 # ---------- weather (per-activity temperature) ----------

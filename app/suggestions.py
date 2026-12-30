@@ -11,10 +11,11 @@ import json
 import re
 from typing import Any
 
-from . import analytics, db, focus, planner
-from .i18n import apply, day as short_day, join, num, tr
+from . import analytics, db, focus, planner, recovery
+from .i18n import DAY_NAMES, apply, join, num, tr
+from .race import race_prep, recommendation
+from .workouts import BIG_MIN, _bike_workout, _prescription, _run_workout, _scale_detail, _size
 
-DAY_NAMES = [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")]
 SPORT_NAME = {"run": tr("Running"), "bike": tr("Cycling"), "swim": tr("Swimming"), "strength": tr("Strength"), "other": tr("Other")}
 TYPE_NAME = {"yoga": "Yoga", "hiit": "HIIT", "hiking": tr("Hiking"), "indoor_cardio": "Cardio", "elliptical": tr("Elliptical")}
 
@@ -22,56 +23,6 @@ TYPE_NAME = {"yoga": "Yoga", "hiit": "HIIT", "hiking": tr("Hiking"), "indoor_car
 def _fmt_dur(s: float | None) -> str:
     m = int((s or 0) / 60)
     return f"{m} min" if m < 60 else f"{m // 60}:{m % 60:02d} h"
-
-
-def _scale_detail(det: dict[str, str], f: float) -> dict[str, str]:
-    """Scale a session by factor f (shortening). dur/dist scale numerically; the
-    workout TEXT scales its *volume* — rep count, or the main block's minutes —
-    while intensity targets (watts, paces in parentheses / M:SS) stay untouched."""
-    if not f or abs(f - 1.0) < 0.01 or det.get("fixed"):   # strength keeps its length
-        return det
-
-    def sc_num(s: str) -> str:
-        return re.sub(r"\d+(?:[.,]\d+)?",
-                      lambda m: f"{round(float(m.group().replace(',', '.')) * f):g}", s)
-
-    def sc_text(s: str) -> str:
-        if not s:
-            return s
-        holds: list[str] = []
-
-        def stash(m):
-            holds.append(m.group())
-            return f"\x00{len(holds) - 1}\x00"
-
-        s = re.sub(r"\([^)]*\)", stash, s)   # protect targets like (~204–216 W)
-        s = re.sub(r"\d+:\d+", stash, s)      # protect pace/time tokens like 3:56
-
-        reps = re.search(r"\d+(?:[–\-]\d+)?\s*[×x]", s)
-        if reps:                              # interval session → scale rep count(s)
-            def rep_sub(m):
-                a = max(1, round(int(m.group(1)) * f))
-                if m.group(2):
-                    b = max(a, round(int(m.group(2)) * f))
-                    return f"{a}–{b}{m.group(3)}" if b > a else f"{a}{m.group(3)}"
-                return f"{a}{m.group(3)}"
-            s = re.sub(r"(\d+)(?:[–\-](\d+))?(\s*[×x])", rep_sub, s)
-        else:                                 # continuous block → scale its longest minutes
-            ranges = list(re.finditer(r"(\d+)[–\-](\d+)(\s*min)", s))
-            if ranges:                        # e.g. "20–30 min" → scale both bounds
-                top = max(ranges, key=lambda m: int(m.group(2)))
-                a = max(1, round(int(top.group(1)) * f))
-                b = max(a, round(int(top.group(2)) * f))
-                s = s[:top.start()] + f"{a}–{b}{top.group(3)}" + s[top.end():]
-            else:
-                mins = list(re.finditer(r"(\d+)(\s*min)", s))
-                if mins:
-                    top = max(mins, key=lambda m: int(m.group(1)))
-                    s = s[:top.start()] + f"{max(1, round(int(top.group(1)) * f))}{top.group(2)}" + s[top.end():]
-
-        return re.sub(r"\x00(\d+)\x00", lambda m: holds[int(m.group(1))], s)
-
-    return {"dur": apply(sc_num, det["dur"]), "dist": apply(sc_num, det["dist"]), "text": apply(sc_text, det.get("text", ""))}
 
 
 def _dur_minutes(s: str) -> float:
@@ -94,15 +45,9 @@ def scale_for_target(sport: str, kind: str, title: str, target_min: float) -> fl
 
 # Strength, the athlete's rule: one BIG session a week on a day of its own, always at
 # least 45 min, and one SMALL one that is optional and rides along as a second session.
-BIG_MIN, SMALL_MIN = 45, 15
+SMALL_MIN = 15
 STRENGTH = {"big": ("strength", "strength", tr("Strength (big)"), "moderate"),
             "small": ("strength", "strength", tr("Strength (small)"), "easy")}
-
-
-def _size(title: str) -> str:
-    """'big' / 'small' for a planned strength session (old titles count as big)."""
-    t = title.lower()
-    return "small" if "small" in t or "stabi" in t else "big"
 
 
 def _size_done(seconds: float) -> str | None:
@@ -359,7 +304,12 @@ def _phase_context(goal: dict[str, Any], monday: dt.date) -> dict[str, Any] | No
                 "ramp_start": bool(ramp_week) and w["week"] == ramp_week,
                 "ramp_week": ramp_week}
 
-    return {"this": info(monday), "next": info(monday + dt.timedelta(days=7))}
+    nxt, after = info(monday + dt.timedelta(days=7)), None
+    if not nxt:                                         # the event is this week: what comes after it takes over
+        after = _goal(monday + dt.timedelta(days=7))
+        ctx = _phase_context(after, monday + dt.timedelta(days=7))
+        nxt = ctx["this"] if ctx else None
+    return {"this": info(monday), "next": nxt, "next_goal": after}
 
 
 # Triathlon bike leg inferred from the run-leg distance (for long-ride sizing).
@@ -386,8 +336,6 @@ def _long_km_rel(long_sport: str, race: float, rel: float) -> int:
 
 
 # Phase-specific key workout titles (so weeks differ in intensity type, not just volume).
-RACE_NAME = {21.0975: tr("a half marathon"), 42.195: tr("a marathon")}
-
 KEY_TITLE = {
     ("run", "Base"): tr("Tempo run / fartlek"), ("run", "Build"): tr("Threshold intervals"),
     ("run", "Peak"): tr("VO₂max intervals"), ("run", "Taper"): tr("Short sharpener"),
@@ -486,17 +434,22 @@ def plan_overview(event_id: int) -> dict[str, Any]:
     for w in plan["weeks"]:
         phase, race_wk = w["phase"], w.get("is_race_week")
         rel = _week_rel(w, peak)
-        recovery = bool(w.get("recovery"))
+        recovery_wk = bool(w.get("recovery"))
         scale = _rel_scale(rel, race_wk)
         long_km = _long_km_rel(long_sport, race, rel)
-        wctx = {**ctx, "long_km": long_km}
-        cw = _cfg_for_week(cfg, w["week"], phase, recovery, ramp_week)   # ramp / recovery / hard sessions
+        monday = dt.date.fromisoformat(w["start"])
+        wctx = {**ctx, "long_km": long_km, "monday": monday, "light": recovery_wk or phase == "Taper" or bool(recovery.after(monday))}
+        cw = _cfg_for_week(cfg, w["week"], phase, recovery_wk, ramp_week)   # ramp / recovery / hard sessions
         template = _layout_from_config(cw, ev["sport"], True)
         layout = _phase_week(template, phase, race_wk, cw["sessions"].get("strength", 0))   # 7 days incl. rest, phase-adjusted
+        special = recovery.rows(monday, {r[0]: r[1:] for r in layout}, cw["sessions"])      # race day and the days after one
+        layout = [(r[0],) + special[r[0]] if r[0] in special else r for r in layout]
         sess_list, key, q_idx = [], [], 0
         for wd, kind, sp, title, inten in layout:
             if kind == "rest":
                 det = {"dur": tr("Rest day"), "dist": "", "text": tr("Recovery / mobility")}
+            elif kind == "race":
+                det = _race_detail(goal)
             elif sp in ("run", "bike") and kind in ("quality", "long", "opener", "brick"):
                 role = "brick" if kind == "brick" else ("long" if kind == "long" else ("q1" if q_idx == 0 else "q2"))
                 if kind in ("quality", "opener"):
@@ -509,18 +462,20 @@ def plan_overview(event_id: int) -> dict[str, Any]:
             else:
                 if kind == "quality":
                     title = _key_title(sp, phase, title)
-                s = 1.0 if kind == "long" else scale
+                s = 1.0 if kind == "long" or wd in special else scale
                 det = _scale_detail(_prescription(sp, kind, title, wctx), s)
             if kind == "quality":
                 key.append({"sport": sp, "title": title})
             sess_list.append({"day": DAY_NAMES[wd], "sport": sp, "kind": kind, "title": title,
-                              "dur": det["dur"], "dist": det["dist"], "text": det.get("text", ""),
+                              "dur": det["dur"], "dist": det["dist"], "text": det.get("text", ""), "exercises": det.get("exercises"),
                               "important": _is_important(kind), "rest": kind == "rest"})
         for wd, (kind, sp, title, inten) in sorted(_planned_seconds(
                 {r[0]: r[1:] for r in layout}, cw["sessions"].get("strength", 0), race_wk).items(), reverse=True):
+            if wd in special:
+                continue
             det = _prescription(sp, kind, title, wctx)
             sess_list.insert(wd + 1, {"day": DAY_NAMES[wd], "sport": sp, "kind": kind, "title": title,
-                                      "dur": det["dur"], "dist": "", "text": det["text"], "second": True,
+                                      "dur": det["dur"], "dist": "", "text": det["text"], "exercises": det.get("exercises"), "second": True,
                                       "important": False, "rest": False})
         has_long = any(k == "long" for _, k, *_ in layout)
         started = w["start"] <= today.isoformat()
@@ -531,19 +486,27 @@ def plan_overview(event_id: int) -> dict[str, Any]:
             s.get("done") or not (s["sport"] == "strength" and _size(s["title"]) == "small"))]
         done_count = sum(1 for s in counted if s.get("done"))
         weeks.append({
-            "week": w["week"], "date": w["start"], "phase": phase, "recovery": recovery,
-            "hours": round(weekly_hours * scale, 1), "sessions": len(counted),
+            "week": w["week"], "date": w["start"], "phase": phase, "recovery": recovery_wk, "after": recovery.week_info(monday),
+            "hours": round(sum(_dur_minutes(s["dur"]) for s in sess_list) / 60 if recovery.after(monday) else weekly_hours * scale, 1), "sessions": len(counted),
             "rest_days": sum(1 for d in layout if d[1] == "rest"),
             "long": {"sport": long_sport, "km": long_km, "title": SESSION_DEF[("long", long_sport)][2]} if has_long else None,
             "key": key, "sessions_list": sess_list, "started": started, "done_count": done_count,
             "is_race_week": race_wk, "note": w.get("note"),
-            "deload": recovery, "runs": cw["sessions"].get("run", 0),
+            "deload": recovery_wk, "runs": cw["sessions"].get("run", 0),
             "ramp_start": bool(ramp_week) and w["week"] == ramp_week,
             "current": w["start"] == this_monday,
         })
     return {"event": {**ev, "config": cfg}, "weeks_total": plan["weeks_total"], "weeks": weeks,
             "peak_hours": round(weekly_hours * 1.1, 1), "ramp_week": ramp_week,
-            "recommendation": recommendation(goal, cfg), "race_prep": race_prep(goal)}
+            "recommendation": recommendation(goal, cfg), "race_prep": race_prep(goal), "stages": recovery.stages(ev)}
+
+
+def _race_detail(goal: dict[str, Any]) -> dict[str, Any]:
+    km, gt = goal.get("target_km") or 0, goal.get("goal_time_s")
+    if not gt or not km or goal.get("sport") != "run":
+        return {"dur": "", "dist": f"{km:g} km" if goal.get("sport") != "tri" else "", "fixed": True, "text": tr("Race day. Have fun!")}
+    return {"dur": analytics._hms(gt), "dist": tr("{km} km", km=num(km)), "fixed": True,
+            "text": tr("Race day. Even {a}/km, the start may feel too easy.", a=analytics._fmt_pace(gt / km))}
 
 
 def _run_paces(goal: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -566,247 +529,6 @@ def _run_paces(goal: dict[str, Any] | None = None) -> dict[str, Any] | None:
             "easy_lo": f(p10 + 75), "easy_hi": f(p10 + 100), "easy_min_per_km": (p10 + 88) / 60,
             "I": f(p5), "T": f(hm), "MP": f(mp), "E": f(p10 + 85),
             "e_min": (p10 + 85) / 60}
-
-
-def _lerp(rel: float, lo: int, hi: int) -> int:
-    return round(lo + (hi - lo) * max(0.0, min(1.0, rel)))
-
-
-def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: int,
-                 week: int = 0) -> dict[str, str]:
-    """A specific, phase- and progression-aware running workout (Pfitzinger/Daniels-style).
-
-    role: 'long' | 'q1' (threshold/LT) | 'q2' (intervals/VO2max). rel = 0..1 overall
-    progression so reps/volume grow week to week; paces come from the athlete's data.
-    `week` rotates between real workout variants so consecutive weeks aren't
-    carbon copies — the same physiological target, different session.
-    """
-    e_min = p.get("e_min", 5.6) if p else 5.6
-    P = (lambda k, d: (p or {}).get(k, d))
-    T, I, MP, HM, E = P('T', '4:05'), P('I', '3:49'), P('MP', '4:20'), P('T', '4:12'), P('E', '5:30')
-
-    def pick(variants):  # rotate within each list by week
-        t = variants[week % len(variants)]
-        return {"dur": t[1], "dist": t[2], "_title": t[0], "text": t[3]}
-
-    if role == "long":
-        km = long_km
-        mins = round(km * e_min)
-        if phase == "Base":
-            variants = [
-                (tr("Long run (easy)"), f"~{mins} min", f"{km} km", tr("steady all the way at {E}/km (zone 2), aerobic base.", E=E)),
-                (tr("Long run (progressive)"), f"~{mins} min", f"{km} km", tr("first half easy, second half building steadily to {E}/km.", E=E)),
-                (tr("Long run + strides"), f"~{mins} min", f"{km} km", tr("easy at {E}/km, then 6×100 m strides to finish fresh.", E=E)),
-            ]
-        elif phase == "Build":
-            mp = _lerp(rel, 4, 12)
-            variants = [
-                (tr("Long run + {mp} km at MP", mp=mp), f"~{mins} min", f"{km} km", tr("easy, the last {mp} km at marathon pace ({MP}/km).", mp=mp, MP=MP)),
-                (tr("Long run (negative split)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} brisk, towards marathon pace ({MP}/km).", a=max(2, km - mp), km=km, MP=MP)),
-                (tr("Long run (MP blocks)"), f"~{mins} min", f"{km} km", tr("{a}×2 km at marathon pace ({MP}/km) spread out, the rest easy.", a=max(2, mp // 2), MP=MP)),
-                (tr("Long run (fast finish)"), f"~{mins} min", f"{km} km", tr("steady, the last 3 km quick towards half marathon pace ({HM}/km).", HM=HM)),
-            ]
-        elif phase == "Peak":
-            block = _lerp(rel, 12, 18); a = max(2, km - block)
-            variants = [
-                (tr("Long run (race simulation)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} at marathon pace ({MP}/km), the rest easy.", a=a, km=km, MP=MP)),
-                (tr("Long run (HM+MP combo)"), f"~{mins} min", f"{km} km", tr("5 km @ half marathon pace ({HM}/km) in the middle, then {a} km @ MP ({MP}/km).", HM=HM, a=max(3, block // 2), MP=MP)),
-                (tr("Long run (long MP blocks)"), f"~{mins} min", f"{km} km", tr("3×{a} km @ marathon pace ({MP}/km), 2 km easy in between.", a=max(3, block // 3), MP=MP)),
-            ]
-        else:  # Taper
-            variants = [(tr("Long run (taper)"), f"~{mins} min", f"{km} km", tr("short and easy, pick it up to {MP}/km for the last 3 km.", MP=MP))]
-        out = pick(variants)
-        if phase in ("Build", "Peak") and km >= 20:  # the gut needs training too
-            out["text"] += tr(" Practise fuelling: from ~40 min on, every 30 min one gel and a sip of water, as on race "
-                              "day.")
-        return out
-
-    if role == "q1":  # threshold / marathon-specific family
-        if phase == "Base":
-            m = _lerp(rel, 12, 22)
-            return pick([
-                (tr("Tempo run"), "~50 min", "~10 km", tr("15 min warm-up · {m} min at threshold pace ({T}/km) · 10 min cool-down.", m=m, T=T)),
-                (tr("Cruise intervals"), "~50 min", "~10 km", tr("15 min warm-up · 3×{a} min @ {T}/km, 90 s jog · cool-down.", a=max(4, m // 3), T=T)),
-                (tr("Progression run"), "~55 min", "~11 km", tr("build steadily to threshold pace over the last {a} min ({T}/km).", a=max(6, m // 2), T=T)),
-                (tr("Steady-state run"), "~55 min", "~11 km", tr("20 min warm-up · {a} min brisk and even, just below threshold ({MP}/km) · cool-down.", a=max(6, m - 4), MP=MP)),
-            ])
-        if phase == "Build":
-            b = _lerp(rel, 12, 20)
-            return pick([
-                (tr("LT intervals (threshold)"), "~60 min", "~12 km", tr("15 min warm-up · 2×{b} min at threshold ({T}/km), 3 min jog · cool-down.", b=b, T=T)),
-                (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=max(3, b // 4), T=T)),
-                (tr("Continuous tempo run"), "~60 min", "~12 km", tr("15 min warm-up · {a} min non-stop at threshold pace ({T}/km) · cool-down.", a=b + 4, T=T)),
-                (tr("Alternating pace (MP/HM)"), "~65 min", "~13 km", tr("15 min warm-up · {a}×(1 km @ HM {HM} / 1 km @ MP {MP}) · cool-down.", a=max(3, b // 3), HM=HM, MP=MP)),
-                (tr("Marathon strength"), "~70 min", "~14 km", tr("15 min warm-up · {a}×1 km @ marathon pace ({MP}/km), only 400 m jog · cool-down (Hansons).", a=max(4, b // 3), MP=MP)),
-            ])
-        if phase == "Peak":
-            km = _lerp(rel, 6, 10)
-            return pick([
-                (tr("Race pace run"), "~65 min", "~13 km", tr("15 min warm-up · {km} km at marathon pace ({MP}/km) · cool-down.", km=km, MP=MP)),
-                (tr("Marathon pace blocks"), "~65 min", "~13 km", tr("15 min warm-up · 2×{a} km @ {MP}/km, 3 min jog · cool-down.", a=max(2, km // 2), MP=MP)),
-                (tr("Half marathon pace test"), "~60 min", "~12 km", tr("15 min warm-up · {a} km at half marathon pace ({HM}/km) · cool-down.", a=max(4, km - 2), HM=HM)),
-                (tr("Long MP/HM alternation"), "~70 min", "~14 km", tr("15 min warm-up · {a}×(2 km @ MP {MP} / 1 km @ HM {HM}) · cool-down.", a=max(2, km // 3), MP=MP, HM=HM)),
-            ])
-        return pick([(tr("Short opener"), "~35 min", "~7 km", tr("10 min warm-up · 4×1 min brisk ({T}/km) · easy cool-down.", T=T))])
-
-    # role == "q2": VO2max / interval family
-    if phase == "Base":
-        r = _lerp(rel, 6, 10)
-        return pick([
-            (tr("Fartlek"), "~45 min", "~9 km", tr("{r}×(1 min brisk / 1 min easy) on rolling terrain, by feel.", r=r)),
-            (tr("Strides + short efforts"), "~45 min", "~9 km", tr("6×100 m strides · then {a}×1 min brisk ({I}/km) / 2 min jog.", a=max(4, r - 2), I=I)),
-            (tr("Hill sprints"), "~40 min", "~8 km", tr("{a}×20 s hard uphill / easy jog back down · focus on form.", a=r + 2)),
-            (tr("Strides + 200s"), "~45 min", "~9 km", tr("easy · {a}×200 m quick ({I}/km) / 200 m jog, for leg speed.", a=max(4, r - 1), I=I)),
-        ])
-    if phase == "Build":
-        r = _lerp(rel, 5, 8)
-        return pick([
-            (tr("Strength endurance intervals"), "~55 min", "~11 km", tr("15 min warm-up · {r}×1000 m @ {T}/km (400 m jog) · cool-down.", r=r, T=T)),
-            (tr("VO₂max 800s"), "~55 min", "~11 km", tr("15 min warm-up · {a}×800 m @ {I}/km (2 min jog) · cool-down.", a=r + 2, I=I)),
-            (tr("3-min intervals"), "~55 min", "~11 km", tr("15 min warm-up · {a}×3 min @ {I}/km / 2 min jog · cool-down.", a=max(4, r), I=I)),
-            (tr("Yasso 800s"), "~60 min", "~12 km", tr("15 min warm-up · {a}×800 m evenly hard ({I}/km) / 400 m jog · cool-down (Yasso).", a=r + 2, I=I)),
-            (tr("Mile repeats"), "~60 min", "~12 km", tr("15 min warm-up · {a}×1600 m @ 10k pace ({T}/km) (600 m jog) · cool-down.", a=max(3, r - 1), T=T)),
-        ])
-    if phase == "Peak":
-        r = _lerp(rel, 5, 6); rep = 1000 if rel < 0.6 else 1200
-        return pick([
-            (tr("VO₂max intervals"), "~55 min", "~11 km", tr("15 min warm-up · {r}×{rep} m @ {I}/km (2–3 min jog) · cool-down.", r=r, rep=rep, I=I)),
-            (tr("1200s @ VO₂max"), "~55 min", "~11 km", tr("15 min warm-up · 5×1200 m @ {I}/km (3 min jog) · cool-down.", I=I)),
-            (tr("400 m sets"), "~50 min", "~10 km", tr("15 min warm-up · 3×(4×400 m) @ {I}/km fast, 200 m jog / 3 min between sets · cool-down.", I=I)),
-            (tr("2000s @ 5-10k"), "~60 min", "~12 km", tr("15 min warm-up · 3×2000 m @ 5–10k pace ({I}/km) (3 min jog) · cool-down.", I=I)),
-        ])
-    return pick([(tr("Sharpener"), "~30 min", "~6 km", tr("5×1 min brisk ({I}/km) / 2 min easy, to wake up the legs.", I=I))])
-
-
-def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: int,
-                  week: int = 0) -> dict[str, str]:
-    """Progressive cycling workout (Sweetspot → Threshold → VO2max) with watts.
-    `week` rotates between variants so consecutive weeks differ."""
-    w = (lambda lo, hi: f" (~{round(ftp * lo)}–{round(ftp * hi)} W)" if ftp else "")
-    v = week % 3
-    if role == "long":
-        mins = round(long_km / 28 * 60)
-        dur = f"~{mins} min" if mins < 90 else f"~{round(mins / 60, 1):g} h"
-        if phase == "Base":
-            text = tr("steady in zone 2{a}, even effort, cadence 85–95.", a=w(.56, .75))
-        elif phase == "Build":
-            m = _lerp(rel, 20, 45)
-            text = tr("long ride with {m} min at sweet spot{a} mixed in.", m=m, a=w(.88, .93))
-        elif phase == "Peak":
-            text = tr("race simulation: 3×15 min at race watts{a}, practise fuelling.", a=w(.9, .98))
-        else:
-            text = tr("shorter and easy, 3×2 min openers{a}.", a=w(.95, 1.05))
-        return {"dur": dur, "dist": f"~{long_km} km", "text": text, "_title": tr("Long bike ride")}
-    if role == "q1":  # sweetspot / threshold
-        if phase == "Base":
-            r = _lerp(rel, 3, 4)
-            return {"dur": "~75 min", "dist": "~35 km", "_title": tr("Bike – sweet spot"),
-                    "text": tr("20 min warm-up · {r}×12 min sweet spot{a} (5 min easy) · cool-down.", r=r, a=w(.88, .93))}
-        if phase == "Build":
-            r = _lerp(rel, 2, 3)
-            bvar = [
-                (tr("Bike – threshold"), tr("20 min warm-up · {r}×20 min at threshold{a} (5 min easy) · cool-down.", r=r, a=w(.95, 1.05))),
-                (tr("Bike – over-unders"), tr("20 min warm-up · {a}×10 min (2 min over/1 min under threshold{b}) · cool-down.", a=max(2, r), b=w(.95, 1.08))),
-                (tr("Bike – long sweet spot"), tr("20 min warm-up · {a}×15 min sweet spot{b} (4 min easy) · cool-down.", a=r + 1, b=w(.88, .94))),
-            ][v]
-            return {"dur": "~80 min", "dist": "~38 km", "_title": bvar[0], "text": bvar[1]}
-        if phase == "Peak":
-            return {"dur": "~80 min", "dist": "~38 km", "_title": tr("Bike – race watts"),
-                    "text": tr("20 min warm-up · 3×12 min at race watts{a} · cool-down.", a=w(.9, .98))}
-        return {"dur": "~45 min", "dist": "~18 km", "_title": tr("Bike – openers"),
-                "text": tr("3×2 min brisk{a} / 3 min easy, to wake up the legs.", a=w(.95, 1.05))}
-    if role == "q2":  # the hard trainer session (joint-friendly intensity), rotating
-        def pick(vs):
-            t = vs[week % len(vs)]
-            return {"dur": t[1], "dist": t[2], "_title": t[0], "text": t[3]}
-        if phase == "Base":
-            r = _lerp(rel, 3, 4)
-            return pick([
-                (tr("Bike – sweet spot"), "~70 min", "~32 km", tr("15 min warm-up · {r}×12 min sweet spot{a} (4 min easy) · cool-down.", r=r, a=w(.88, .93))),
-                (tr("Bike – tempo blocks"), "~70 min", "~32 km", tr("15 min warm-up · 2×{a} min tempo{b} (5 min easy) · cool-down.", a=15 + 5 * (r - 3), b=w(.76, .87))),
-                (tr("Bike – over-unders"), "~65 min", "~30 km", tr("15 min warm-up · {r}×6 min (2 min over{a} / 1 min under{b}) · cool-down.", r=r, a=w(1.0, 1.05), b=w(.88, .92))),
-                (tr("Bike – cadence + sprints"), "~65 min", "~28 km", tr("10 min warm-up · 5×1 min cadence 110+ (1 min easy) · 6×15 s sprints{a} (75 s easy) · 2×10 "
-                                                                           "min sweet spot{b} (4 min easy) · cool-down.", a=w(1.2, 1.6), b=w(.88, .93))),
-            ])
-        if phase == "Build":
-            r = _lerp(rel, 4, 6)
-            return pick([
-                (tr("Bike – VO₂max 3 min"), "~65 min", "~30 km", tr("15 min warm-up · {r}×3 min VO₂max{a} (3 min easy) · cool-down.", r=r, a=w(1.06, 1.15))),
-                (tr("Bike – 30/30"), "~60 min", "~28 km", tr("15 min warm-up · 3×{a}×(30 s hard{b} / 30 s easy), 5 min between sets · cool-down.", a=r + 4, b=w(1.15, 1.3))),
-                (tr("Bike – VO₂max 5 min"), "~70 min", "~32 km", tr("15 min warm-up · {a}×5 min VO₂max{b} (4 min easy) · cool-down.", a=max(3, r - 1), b=w(1.05, 1.12))),
-                (tr("Bike – threshold"), "~70 min", "~32 km", tr("15 min warm-up · 2×{a} min at threshold{b} (5 min easy) · cool-down.", a=12 + 2 * (r - 4), b=w(.95, 1.03))),
-            ])
-        if phase == "Peak":
-            r = _lerp(rel, 5, 6)
-            return pick([
-                (tr("Bike – VO₂max 4 min"), "~65 min", "~30 km", tr("15 min warm-up · {r}×4 min hard{a} (4 min easy) · cool-down.", r=r, a=w(1.06, 1.2))),
-                (tr("Bike – 40/20"), "~60 min", "~28 km", tr("15 min warm-up · 3×8×(40 s hard{a} / 20 s easy), 5 min between sets · cool-down.", a=w(1.1, 1.25))),
-                (tr("Bike – short threshold"), "~60 min", "~28 km", tr("15 min warm-up · 3×8 min at threshold{a} (4 min easy) · cool-down.", a=w(.97, 1.03))),
-            ])
-        return {"dur": "~40 min", "dist": "~16 km", "_title": tr("Bike – sharpener"),
-                "text": tr("4×1 min brisk{a} / 2 min easy.", a=w(1.05, 1.15))}
-    # brick
-    return {"dur": "~90 min", "dist": "~40 km + 3 km", "_title": tr("Brick (bike→run)"),
-            "text": tr("60–75 min on the bike at race effort{a}, then straight into a 3–5 km run, building to race "
-                       "pace.", a=w(.85, .95))}
-
-
-def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dict[str, str]:
-    """Return {dur, dist, text} — concrete, with explicit duration & distance."""
-    p = ctx.get("paces")
-    long_km = ctx.get("long_km")
-    tl = title.lower()
-    if kind == "rest":
-        return {"dur": tr("Rest day"), "dist": "", "text": tr("Mobility, stretching, maybe strength or core. Recovery is part of training.")}
-    if sport == "strength":
-        if _size(title) == "small":
-            return {"dur": "20–30 min", "dist": "", "fixed": True, "text": tr("Core, hips and stability. Fine to skip if it does not fit.")}
-        return {"dur": f"{BIG_MIN}–60 min", "dist": "", "fixed": True,
-                "text": tr("Basic lifts for legs, back and core. At least {BIG_MIN} min.", BIG_MIN=BIG_MIN)}
-    if sport == "run":
-        emin = p["easy_min_per_km"] if p else 5.6
-        km = lambda mn: round(mn / emin)
-        if kind == "long":
-            k = max(long_km or 0, 12)  # sensible floor – a longrun is never 3 km
-            return {"dur": f"~{round(k * emin)} min", "dist": f"{k:g} km",
-                    "text": tr("steady at {a}–{b}/km, zone 2, even effort, able to talk.", a=p['easy_lo'], b=p['easy_hi']) if p else tr("steady long run, zone 2.")}
-        if kind == "quality" and ("interval" in tl or "vo" in tl):
-            return {"dur": "~60 min", "dist": "~12 km",
-                    "text": tr("15 min warm-up · 5–6×1000 m @ {a}/km (10k pace), 2–3 min jog · 10 min cool-down.", a=p['interval']) if p else tr("15 min warm-up · 5–6×1000 m hard · 10 min cool-down.")}
-        if kind == "quality":
-            return {"dur": "~55 min", "dist": "~11 km",
-                    "text": tr("15 min warm-up · 20–30 min at threshold pace {a}–{b}/km · 10 min cool-down.", a=p['tempo_lo'], b=p['tempo_hi']) if p else tr("15 min warm-up · 25 min tempo · 10 min cool-down.")}
-        if kind == "recovery":
-            return {"dur": "30–40 min", "dist": f"{km(30)}–{km(40)} km",
-                    "text": tr("very easy, slower than {a}/km, recovery only.", a=p['easy_hi']) if p else tr("very easy, recovery only.")}
-        return {"dur": "45–60 min", "dist": f"{km(45)}–{km(60)} km",
-                "text": tr("easy at {a}–{b}/km, zone 2 (you can still chat).", a=p['easy_lo'], b=p['easy_hi']) if p else tr("easy run, zone 2.")}
-    if sport == "bike":
-        ftp = ctx.get("ftp")
-        w = lambda lo, hi: f" (~{round(ftp * lo)}–{round(ftp * hi)} W)" if ftp else ""
-        if kind == "long":
-            lk = ctx.get("long_km")
-            if lk:
-                mins = round(lk / 28 * 60)  # ~28 km/h GA1
-                dur = f"~{mins} min" if mins < 90 else f"~{round(mins / 60, 1):g} h"
-                dist = f"~{lk:g} km"
-            else:
-                dur, dist = "2–3 h", "~60–90 km"
-            return {"dur": dur, "dist": dist, "text": tr("steady in zone 2{a}, cadence 85–95, eat and drink every 20–30 min.", a=w(0.56, 0.75))}
-        if kind == "opener":
-            return {"dur": "~40 min", "dist": "~18 km", "text": tr("20 min easy · 3×2 min brisk / 3 min easy · spin down (wake up the legs).")}
-        if kind == "quality" and "sweet" in tl:
-            return {"dur": "~75 min", "dist": "~35 km", "text": tr("20 min warm-up · 3×12 min sweet spot{a} / 5 min easy · spin down.", a=w(0.88, 0.93))}
-        if kind == "quality":
-            return {"dur": "~75 min", "dist": "~38 km", "text": tr("20 min warm-up · 2×20 min threshold{a} (or 5×4 min VO₂max{b}) · spin down.", a=w(0.95, 1.05), b=w(1.06, 1.2))}
-        if kind == "recovery":
-            return {"dur": "45 min", "dist": "~18 km", "text": tr("very easy spin, zone 1{a}, to loosen the legs.", a=w(0.3, 0.55))}
-        return {"dur": "60–90 min", "dist": "~28–42 km", "text": tr("endurance zone 2{a}, even effort, smooth high cadence.", a=w(0.56, 0.75))}
-    if sport == "swim":
-        if kind == "quality":
-            return {"dur": "~45 min", "dist": "~1800 m", "text": tr("200 m warm-up · 8–10×100 m brisk / 20 s rest · 100 m cool-down (keep your form).")}
-        return {"dur": "~40 min", "dist": "1500–2500 m", "text": tr("easy with a focus on technique (push-offs, calm body position).")}
-    return {"dur": "45 min", "dist": "", "text": tr("Mobility / strength.")}
 
 
 SESSION_DEF = {
@@ -959,6 +681,12 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     seconds = db.get_seconds(monday.isoformat(), sunday.isoformat())
     n_strength = quota["sports"].get("strength", 0)
     race_week = bool(ph and ph.get("is_race_week"))
+    # the race week, race days and the days after a race are not up for a reshuffle
+    if race_week:
+        template = {r[0]: r[1:] for r in _phase_week(template, ph["phase"], True, n_strength)}
+    special = recovery.rows(monday, template, quota["sports"])
+    template = {**template, **special}
+    locked = set(range(7)) if race_week else set(special)
     sec_plan = _planned_seconds(template, n_strength, race_week)
     day_sum = _day_summary(16)
     rest_budget = max(1, int(cfg.get("rest_days", 1)))
@@ -967,7 +695,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         """'long' / 'quality' / 'rest' / 'other' for any day — done > override > template."""
         iso = d.isoformat()
         if iso in fixed:
-            return "rest" if fixed[iso][0] == "rest" else _cls(fixed[iso][0])
+            return "rest" if fixed[iso][0] == "rest" else "long" if fixed[iso][0] == "race" else _cls(fixed[iso][0])
         if iso in day_sum:
             r = day_sum[iso]
             return "rest" if r.get("recovery_only") else _cls(r["kind"])
@@ -985,8 +713,10 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         iso = d.isoformat()
         # FREE = future (strictly after today), not the anchor, not done, and not
         # one of YOUR own edits — your decisions stick, the plan adapts around them.
-        user_edit = iso in overrides and not overrides[iso].get("auto")
-        is_free = d > today and iso != anchor_date and iso not in day_sum and not user_edit
+        if i in locked and overrides.get(iso, {}).get("auto"):
+            del overrides[iso]
+        user_edit = iso in overrides
+        is_free = d > today and iso != anchor_date and iso not in day_sum and i not in locked and not (user_edit and not overrides[iso].get("auto"))
         if is_free:
             free.append(d)
         plan = ((overrides[iso]["kind"], overrides[iso]["sport"], overrides[iso]["title"]) if iso in overrides
@@ -1026,7 +756,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     # consume ideal sessions already covered. A rest day covers nothing. Strength has its
     # own count: one big session, the rest small (a second big one covers a small one).
     remaining = [x for x in _ideal_sessions(quota, goal["sport"]) if x[1] != "strength"]
-    need_big = n_strength >= 1 and not any(z == "big" for _, z in have)
+    need_big = n_strength >= 1 and len(special) < 4 and not any(z == "big" for _, z in have)
     need_small = 0 if race_week else max(0, n_strength - 1 - (len(have) - (0 if need_big else 1)))
     for kind, sport in covered:
         cls = _cls(kind)
@@ -1146,14 +876,17 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
 def _started(goal: dict[str, Any]) -> str:
     """First day that counts: earlier ones are neither missed nor rest days."""
     first = db.get_setting("started_on") or ""
+    today = dt.date.today()
+    first = max([first] + [e["date"] for e in db.get_events() if 0 < (today - dt.date.fromisoformat(e["date"])).days <= today.weekday()])   # new plan from the race on
     return max(first, db.get_setting("focus_from") or "") if goal.get("is_default") else first
 
 
-def _goal() -> dict[str, Any]:
+def _goal(day: dt.date | None = None) -> dict[str, Any]:
+    """The nearest event, today or on/after `day`, else the focus."""
     today = dt.date.today()
     for ev in db.get_events():
         d = dt.date.fromisoformat(ev["date"])
-        if d >= today:
+        if d >= (day or today):
             return {"id": ev["id"], "name": ev["name"], "date": ev["date"], "sport": ev["sport"],
                     "target_km": ev["target_distance_km"], "config": ev.get("config"),
                     "goal_time_s": ev.get("goal_time_s"),
@@ -1353,9 +1086,19 @@ def build() -> dict[str, Any]:
     cfg = _config_for(goal)
     is_event = not goal.get("is_default")
 
-    def tmpl_for(ph: dict[str, Any] | None) -> dict[int, tuple]:
+    next_goal = (phase_ctx or {}).get("next_goal")  # the event is this week: next week belongs to what follows
+
+    def tmpl_for(ph: dict[str, Any] | None, g: dict[str, Any] = goal) -> dict[int, tuple]:
         """The week layout that applies in that plan week (ramp, recovery, hard sessions)."""
-        return _layout_from_config(_week_cfg(cfg, ph), goal["sport"], is_event)
+        return _layout_from_config(_week_cfg(_config_for(g), ph), g["sport"], not g.get("is_default"))
+
+    def rows_for(ph: dict[str, Any] | None, week_monday: dt.date, g: dict[str, Any] = goal) -> tuple[dict[int, tuple], dict[int, tuple]]:
+        """(the planned week with taper, race day and recovery, only the race and recovery days of it)"""
+        tmpl, sessions = tmpl_for(ph, g), _config_for(g).get("sessions") or {}
+        rows = ({r[0]: r[1:] for r in _phase_week(tmpl, ph["phase"], ph.get("is_race_week"), sessions.get("strength", 0))}
+                if ph and ph["phase"] else dict(tmpl))
+        special = recovery.rows(week_monday, rows, sessions)
+        return {**rows, **special}, special
 
     template = tmpl_for(this_phase)
 
@@ -1365,7 +1108,7 @@ def build() -> dict[str, Any]:
     ctx = {"paces": _run_paces(goal), "long_km": None, "ftp": analytics.estimate_ftp()}
 
     overrides = db.get_overrides(monday.isoformat(), (monday + dt.timedelta(days=13)).isoformat())
-    seconds = db.get_seconds(monday.isoformat(), (monday + dt.timedelta(days=13)).isoformat())
+    all_overrides, all_seconds = overrides, db.get_seconds(monday.isoformat(), (monday + dt.timedelta(days=13)).isoformat())
     n_strength = (cfg.get("sessions") or {}).get("strength", 0)
 
     kind, sport, title, intensity = template[wd]
@@ -1394,23 +1137,28 @@ def build() -> dict[str, Any]:
 
     # week blocks (Mon..Sun): overrides > actual (past/today done) > template
     day_sum = _day_summary(9)
-    rest_budget = max(1, int(cfg.get("rest_days", 1)))
-    goal_sport = "run" if goal.get("sport") == "run" else "bike"
-    if not is_event and not (cfg.get("sessions") or {}).get(goal_sport):
-        goal_sport = "bike" if goal_sport == "run" else "run"
 
-    def _week_days(week_monday: dt.date, ph: dict[str, Any] | None) -> list[dict[str, Any]]:
+    def _week_days(week_monday: dt.date, ph: dict[str, Any] | None, goal: dict[str, Any] = goal) -> list[dict[str, Any]]:
+        cfg = _config_for(goal)
+        n_strength = (cfg.get("sessions") or {}).get("strength", 0)
+        rest_budget = max(1, int(cfg.get("rest_days", 1)))
+        goal_sport = "run" if goal.get("sport") == "run" else "bike"
+        if goal.get("is_default") and not (cfg.get("sessions") or {}).get(goal_sport):
+            goal_sport = "bike" if goal_sport == "run" else "run"
         scale = ph["scale"] if ph else 1.0
-        wctx = {**ctx, "long_km": ph["long_km"]} if ph and ph.get("long_km") else ctx
         phase = ph["phase"] if ph else None
-        tmpl = tmpl_for(ph)          # this week's layout (next week may differ: ramp/recovery)
-        if phase:
-            adj = {r[0]: r[1:] for r in _phase_week(tmpl, phase, ph.get("is_race_week"), n_strength)}
-        else:
-            adj = {wd: tmpl[wd] for wd in range(7)}
+        wctx = {**ctx, "monday": week_monday, "long_km": (ph or {}).get("long_km") or ctx.get("long_km"),
+                "light": bool(ph and (ph.get("deload") or phase == "Taper")) or bool(recovery.after(week_monday))}
+        tmpl = tmpl_for(ph, goal)          # this week's layout (next week may differ: ramp/recovery)
+        adj, special = rows_for(ph, week_monday, goal)
+        # the race and the days after it stand above the plan's own reshuffle, only your own edits stay
+        locked = {(week_monday + dt.timedelta(days=i)).isoformat() for i in (range(7) if ph and ph.get("is_race_week") else special)}
+        race_days = {(week_monday + dt.timedelta(days=i)).isoformat() for i, r in special.items() if r[0] == "race"}
+        overrides = {k: o for k, o in all_overrides.items() if k not in race_days and not (k in locked and o.get("auto"))}
+        seconds = {k: o for k, o in all_seconds.items() if k not in race_days and not (k in locked and o.get("auto"))}
         p_rel = ph.get("rel", 0.8) if ph else 0.8
         p_long = ph.get("long_km") if ph else None
-        sec_plan = _planned_seconds(adj, n_strength, bool(ph and ph.get("is_race_week")))
+        sec_plan = {wd: x for wd, x in _planned_seconds(adj, n_strength, bool(ph and ph.get("is_race_week"))).items() if wd not in special}
         # planned rest days of this week count as budget (taper has more than the usual ones)
         budget = max(rest_budget, sum(1 for r in adj.values() if r[0] == "rest"))
         # rest already taken this week: a PAST day with nothing logged, OR any day
@@ -1562,6 +1310,8 @@ def build() -> dict[str, Any]:
                         tt = planned
                     else:
                         detail = {"dur": tr("Rest day"), "dist": "", "text": tr("Recovery / mobility")}
+                elif k == "race":
+                    detail = _race_detail(goal)
                 elif wo := _workout(d.weekday(), k, sp):
                     tt = wo["_title"]
                     detail = {"dur": wo["dur"], "dist": wo["dist"], "text": wo["text"]}
@@ -1570,12 +1320,12 @@ def build() -> dict[str, Any]:
                 else:
                     if k == "quality" and phase:
                         tt = _key_title(sp, phase, tt)
-                    detail = _scale_detail(_prescription(sp, k, tt, wctx), 1.0 if k == "long" else scale)
+                    detail = _scale_detail(_prescription(sp, k, tt, wctx), 1.0 if k == "long" or i in special else scale)
 
             # No 2nd rest day: if the weekly rest budget is already used up by an
             # earlier (unplanned) rest, don't propose a further rest — offer a light
             # session instead. Applies whatever the source (template or override).
-            if k == "rest" and not past and not done and rest_used >= budget:
+            if k == "rest" and not past and not done and rest_used >= budget and iso not in locked:
                 k, sp = "easy", goal_sport
                 tt = tr("Easy run") if sp == "run" else tr("Bike – endurance (zone 2)")
                 inten = "easy"
@@ -1616,7 +1366,7 @@ def build() -> dict[str, Any]:
         return days
 
     week = _week_days(monday, this_phase)
-    next_week = _week_days(monday + dt.timedelta(days=7), phase_ctx["next"] if phase_ctx else None)
+    next_week = _week_days(monday + dt.timedelta(days=7), phase_ctx["next"] if phase_ctx else None, next_goal or goal)
     # today's card = today's day in the week (one source of truth, phase-aware)
     tw = next((x for x in week if x["is_today"]), None)
     if tw:
@@ -1627,64 +1377,21 @@ def build() -> dict[str, Any]:
         elif y_hard and tw["kind"] in ("quality", "long") and not today_edited:
             # hint only: swapping the session is the athlete's call
             today_s["note"] = tr("Yesterday was hard or long. If your legs are heavy, take it easy today.")
-    warnings = _week_warnings(week, template, goal) + _feasibility(goal, cfg)
+    rows, special = rows_for(this_phase, monday)
+    race_week = any(r[0] == "race" for r in rows.values())
+    template = {**template, **{wd: r for wd, r in rows.items() if race_week or wd in special or (this_phase or {}).get("phase") == "Taper"}}
+    warnings = _week_warnings(week, template, goal) + ([] if race_week else _feasibility(goal, cfg))
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal) if is_event else
                            [s for s in ("run", "bike") if (cfg.get("sessions") or {}).get(s)])
     return {"goal": goal, "today": today_s, "week": week, "next_week": next_week,
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
-                _missed_hint(week, template, overrides), _big_strength_hint(week, _started(goal)) if n_strength else None))) or None,
+                _missed_hint(week, template, overrides),
+                _big_strength_hint(week, _started(goal)) if n_strength and not special else None))) or None,
             "has_event": not goal.get("is_default"),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
-            "race_prep": race_prep(goal) if 0 <= (goal.get("days_left") or 99) <= 14 else None}
-
-
-def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
-    """Race-day plan for a run race with goal time: even 5 km splits, gel
-    timing, carb loading and race-week checklist (dates relative to the race)."""
-    km, gt = goal.get("target_km") or 0, goal.get("goal_time_s")
-    if goal.get("is_default") or goal.get("sport") != "run" or km < 15 or not gt:
-        return None
-    hms, f = analytics._hms, analytics._fmt_pace
-    pace = gt / km
-    marks = [m for m in range(5, int(km), 5)] + [km]
-    splits = [{"km": m, "time": hms(round(pace * m))} for m in marks]
-    half = km / 2
-    # gels: first after ~35 min, then every ~30 min; none in the last ~15 min
-    gels, t = [], 35 * 60
-    while t < gt - 15 * 60:
-        gels.append({"min": round(t / 60), "km": round(t / pace, 1)})
-        t += 30 * 60
-    race = dt.date.fromisoformat(goal["date"])
-    day = lambda n: short_day(race - dt.timedelta(days=n))
-    wd = lambda n: DAY_NAMES[(race - dt.timedelta(days=n)).weekday()]
-    long_race = km >= 30
-    return {
-        "goal": hms(gt), "pace": f(pace) + " /km", "half": hms(round(pace * half)),
-        "splits": splits,
-        "pacing": (tr("Even {a}/km. Run the first 2–3 km 5 s/km slower on purpose (crowds, pulse), half marathon "
-                      "mark at ~{b}. Up to km 30 it may feel too easy.", a=f(pace), b=hms(round(pace * half))) if long_race else
-                   tr("Even {a}/km, first 2 km under control, speed up from halfway if you can.", a=f(pace))),
-        "gels": gels if long_race else [],
-        "fueling": (tr("Aim for 60–90 g of carbs per hour: one gel (~25–30 g) at the times below, plus a few sips "
-                       "of water at every station. Only use gels you have tested in training.")
-                    if long_race else tr("One gel ~15 min before the start is enough for this distance; on the way, drink water when "
-                                         "thirsty.")),
-        "loading": ([{"when": wd(2) + " " + day(2) + " + " + wd(1) + " " + day(1),
-                      "what": tr("Carb loading: 8–10 g of carbs per kg of body weight (at 70 kg ≈ 600–700 g): rice, pasta, "
-                                 "bread, juice. Little fibre and fat, drink as usual.")}]
-                    if long_race else []) + [
-            {"when": tr("Race day {a} {b}", a=wd(0), b=day(0)),
-             "what": tr("Breakfast 3 h before the start: 2–3 g carbs/kg (e.g. white bread with honey, a banana). One "
-                        "gel and a sip of water 15 min before the start.")},
-        ],
-        "checklist": [
-            tr("{a} {b}: short run in race kit and race shoes, test one gel.", a=wd(7), b=day(7)),
-            tr("{a} {b}: check race number, travel, start block and weather.", a=wd(3), b=day(3)),
-            tr("{a} {b}: 15–20 min easy with 3–4 strides, lay out your kit, early to bed.", a=wd(1), b=day(1)),
-            tr("On race day, only use shoes, food and gels you know from training."),
-        ],
-    }
+            "after": recovery.week_info(monday), "next_after": recovery.week_info(monday + dt.timedelta(days=7)),
+            "race_prep": race_prep(goal) if is_event and goal["days_left"] <= 14 else None}
 
 
 def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, Any]) -> list[str]:
@@ -1700,7 +1407,7 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
         warns.append(tr("Only {now_key} of {planned_key} hard or long sessions are left in this week. “Reshuffle "
                         "rest of week” brings them back.", now_key=now_key, planned_key=planned_key))
     rest_days = sum(1 for d in week if d["kind"] == "rest")
-    if not goal.get("is_default") and rest_days >= 4:
+    if not goal.get("is_default") and rest_days >= 4 and rest_days > sum(1 for r in template.values() if r[0] == "rest"):
         warns.append(tr("{rest_days} rest days this week. That is probably too little training this close to an "
                         "event.", rest_days=rest_days))
     return warns
@@ -1753,154 +1460,3 @@ def _feasibility(goal: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
     # potential reasoning lives in the plan view, not here.
     r = recommendation(goal, cfg)
     return r["actions"] if r else []
-
-
-def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] | None:
-    """Honest, data-driven verdict for a goal — separates FITNESS potential (from
-    all historical best efforts) from TRAINING adequacy (the configured week).
-    Every plan gets one. Levels: ok(realistic) / tight(ambitious) / risk(unrealistic)."""
-    if goal.get("is_default"):
-        return None
-    hms = analytics._hms
-    race = goal.get("target_km") or 0
-    gt = goal.get("goal_time_s")
-    days = goal.get("days_left") or 30
-    weeks = max(1, days / 7)
-    sessions = cfg.get("sessions") or {}
-    runs, bikes = sessions.get("run", 0), sessions.get("bike", 0)
-    hours = cfg.get("weekly_hours", 8)
-    is_tri = goal.get("sport") == "tri"
-
-    def _pred_for(projection):
-        if not projection:
-            return None
-        return next((p["time_s"] for p in projection["predictions"]
-                     if abs(p["distance_km"] - race) < 0.6), None)
-
-    if is_tri:
-        # a triathlon goal time is a FULL finisher time — compare against the
-        # swim+bike+run+transition estimate, NOT a bare 10 km run split.
-        tf = analytics.tri_finisher()
-        m = next((p for p in tf.get("predictions", [])
-                  if p.get("complete") and abs(p["run_km"] - race) < 0.6), None) if tf.get("available") else None
-        pred = pred_trained = m["total_s"] if m else None
-    else:
-        efforts = analytics.best_efforts()
-        pred = _pred_for(analytics._project(efforts))                       # today, endurance-limited
-        pred_trained = _pred_for(analytics._project(efforts, assume_endurance=True))  # with long runs built
-        pv = analytics.performance_vdot(efforts)
-        if pred_trained and pv and race >= 5:        # Daniels equivalent = fully trained; never rosier
-            pred_trained = max(pred_trained, round(analytics.vdot_race_time(pv, race)))
-
-    reasons, actions, level = [], [], "ok"
-
-    # ---- 1) goal time vs current fitness potential ----
-    if gt and pred and race >= 5:
-        gain = (pred - gt) / pred                    # fraction faster than potential
-        feasible = min(0.10, 0.006 * weeks)          # ~0.6 %/week improvable, capped 10 %
-        if gain <= 0:
-            reasons.append(tr("Fitness: your goal {a} is slower than your best efforts so far suggest (~{b}).", a=hms(gt), b=hms(pred)))
-        elif gain <= feasible * 0.6:
-            reasons.append(tr("Fitness: {a} is ~{b:.0f}% faster than your best efforts so far suggest ({c}). In "
-                              "{weeks:.0f} weeks that is realistic.", a=hms(gt), b=gain * 100, c=hms(pred), weeks=weeks))
-        elif gain <= feasible:
-            level = "tight"
-            reasons.append(tr("Fitness: {a} is ~{b:.0f}% faster than your best efforts so far suggest ({c}). Ambitious, "
-                              "but doable with regular training.", a=hms(gt), b=gain * 100, c=hms(pred)))
-        elif gain <= feasible * 1.4:
-            level = "tight"
-            reasons.append(tr("Fitness: very ambitious. In {weeks:.0f} weeks you would have to get {a:.0f}% faster than "
-                              "your best efforts so far ({b}).", weeks=weeks, a=gain * 100, b=hms(pred)))
-        else:
-            level = "risk"
-            reasons.append(tr("Fitness: hardly possible in {weeks:.0f} weeks, {a} is {b:.0f}% faster than where you are "
-                              "today. More realistic would be ~{c}.", weeks=weeks, a=hms(gt), b=gain * 100, c=hms(round(pred * (1 - feasible)))))
-    elif pred and race >= 5:
-        if is_tri:
-            reasons.append(tr("Without a goal time: based on your data you would finish in ~{a} (flat bike course, 5 min "
-                              "per transition).", a=hms(pred)))
-        else:
-            reasons.append(tr("Without a goal time: based on your data you could run ~{a} today ({b}/km).", a=hms(pred), b=analytics._fmt_pace(pred / race)))
-
-    # ---- 1a) engine check: does Garmin's VO2max carry the goal pace? ----
-    vo2 = None if is_tri else analytics._latest_vo2()
-    if vo2 and race >= 5:
-        engine = round(analytics.vdot_race_time(vo2, race))
-        pv = analytics.performance_vdot(analytics.best_efforts())
-        gap = (tr(" Your best times match a value of {a}, so there is still room in running economy and speed "
-                  "endurance.", a=num(pv)) if pv and pv < vo2 - 1.5 else "")
-        if gt:
-            need = analytics.vdot_for_time(gt, race)
-            if need <= vo2 - 2:
-                reasons.append(tr("Engine: on paper {a} needs a VO₂max of ≈ {b}, Garmin puts you at {c}. That is enough (upper "
-                                  "limit ~{d}). What you still need is endurance and volume.{gap}", a=hms(gt), b=num(need), c=num(vo2), d=hms(engine), gap=gap))
-            elif need <= vo2:
-                level = "tight" if level == "ok" else level
-                reasons.append(tr("Engine: {a} needs a VO₂max of ≈ {b}, you have {c}. That leaves hardly any reserve, your "
-                                  "endurance would have to be nearly perfect.{gap}", a=hms(gt), b=num(need), c=num(vo2), gap=gap))
-            else:
-                level = "risk"
-                reasons.append(tr("Engine: {a} needs a VO₂max of ≈ {b}, you have {c}. Even with perfect endurance the upper "
-                                  "limit is ~{d}.", a=hms(gt), b=num(need), c=num(vo2), d=hms(engine)))
-        else:
-            reasons.append(tr("Engine: on paper your VO₂max of {a} is good for ~{b} (upper limit with perfect "
-                              "endurance).{gap}", a=num(vo2), b=hms(engine), gap=gap))
-
-    # ---- 1b) projected race-day time: current fitness + the configured block ----
-    # goes BEYOND today's number two ways: it credits the ENDURANCE the plan will
-    # build (pred_trained, long runs the athlete lacks today) AND a modest,
-    # conservative speed gain over the weeks — scaled down if the block is thin.
-    if pred and pred_trained and race >= 5:
-        _need = 4 if race >= 30 else 3 if race >= 18 else 2
-        _minh = 7 if race >= 30 else 5 if race >= 18 else 4
-        speed_gain = min(0.04, 0.0035 * weeks)       # ~0.35 %/week, capped 4 %
-        qfac = 1.0
-        runs_late = max(runs, int(cfg.get("run_ramp_to") or 0))   # the ramp counts
-        if not is_tri and runs_late < _need:
-            qfac *= 0.55                             # too few runs → much less gain
-        elif not is_tri and runs < _need:
-            qfac *= 0.85                             # ramp reaches it, but only later
-        if hours < _minh:
-            qfac *= 0.75
-        projected = round(pred_trained * (1 - speed_gain * qfac))
-        vo2 = None if is_tri else analytics._latest_vo2()
-        if vo2:                                      # can't race faster than the engine allows
-            projected = max(projected, round(analytics.vdot_race_time(vo2, race)))
-        rr = f"{runs}→{runs_late}" if runs_late > runs else f"{runs}"
-        block = (tr("{weeks:.0f} weeks with {rr} run / {bikes} bike sessions", weeks=weeks, rr=rr, bikes=bikes)
-                 if is_tri else tr("{weeks:.0f} weeks with {rr} runs", weeks=weeks, rr=rr) + (f", {hours} h" if hours else ""))
-        endur = tr(" (including the endurance from the long runs)") if pred_trained < pred - 30 else ""
-        reasons.append(tr("Training goal: with the planned block ({block}), ~{a} would be possible on race day at "
-                          "best{endur}. Your best efforts so far point to ~{b}.", block=block, a=hms(projected), endur=endur, b=hms(pred)))
-
-    # ---- 2) training adequacy for the goal ----
-    need_runs = 4 if race >= 30 else 3 if race >= 18 else 2
-    ramp_to = int(cfg.get("run_ramp_to") or 0)
-    if not is_tri and runs < need_runs:
-        if ramp_to >= need_runs:
-            reasons.append(tr("Runs: {runs}/week now, an increase to {ramp_to} is planned. That is enough for the goal.", runs=runs, ramp_to=ramp_to))
-        else:
-            level = "tight" if level == "ok" else level
-            actions.append(tr("{runs} runs per week are not much for {a}. {need_runs} or more would be better, for example "
-                              "by adding one from the build phase on.", runs=runs, a=RACE_NAME.get(race, f"{race:g} km"), need_runs=need_runs))
-    min_hours = 7 if race >= 30 else 5 if race >= 18 else 4
-    ambitious = bool(gt and pred and (pred - gt) / pred > (min(0.10, 0.006 * weeks) * 0.6))
-    if ambitious and hours < min_hours:
-        level = "tight" if level == "ok" else level
-        actions.append(tr("{hours} h per week are tight for this goal time. {min_hours}–{a} h would be better.", hours=hours, min_hours=min_hours, a=min_hours + 3))
-    if is_tri and (runs < 2 or bikes < 2):
-        actions.append(tr("For a triathlon, at least 2 run and 2 bike sessions make sense (plus 1 brick)."))
-    # capacity: only endurance/quality sessions need their own day. Kraft/Core
-    # (strength) can piggyback on an easy day or be dropped — don't count it,
-    # otherwise it would claim "X sessions on Y training days" for no reason.
-    endurance = sum(v for k, v in sessions.items() if k != "strength")
-    rest_days = max(1, int(cfg.get("rest_days", 1)))
-    train_days = 7 - rest_days
-    if endurance > train_days:
-        actions.append(tr("{endurance} endurance sessions on {train_days} training days. That only works with two "
-                          "sessions on one day or fewer rest days.", endurance=endurance, train_days=train_days))
-
-    if not reasons and not actions:
-        reasons.append(tr("The plan fits your current level."))
-    verdict = {"ok": tr("Realistic"), "tight": tr("Ambitious"), "risk": tr("Unrealistic")}[level]
-    return {"level": level, "verdict": verdict, "reasons": reasons, "actions": actions}

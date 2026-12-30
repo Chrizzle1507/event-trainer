@@ -12,7 +12,7 @@ import json
 from itertools import permutations
 from typing import Any
 
-from . import analytics, db, insights
+from . import analytics, db, insights, recovery
 from .i18n import tr
 
 FOCUS = {
@@ -57,17 +57,8 @@ def goal(cfg: dict[str, Any] | None) -> dict[str, Any]:
 
 # ---------- which week is it ----------
 
-def _easy_weeks_after(ev: dict[str, Any]) -> int:
-    km, sport = ev.get("target_distance_km") or 0, ev["sport"]
-    if sport == "tri":
-        return 2 if km >= 21 else 1
-    if sport == "run":
-        return 2 if km >= 30 else 1 if km >= 15 else 0
-    return 1 if km >= 100 else 0
-
-
-def _start(today: dt.date) -> tuple[dt.date, str | None]:
-    """First Monday of the first block, and the event that is still to recover from."""
+def _start(today: dt.date) -> tuple[dt.date, dict[str, Any] | None]:
+    """First Monday of the first block, and the event before `today` that is still to recover from."""
     saved = db.get_setting("focus_start")
     if not saved:
         restart()
@@ -77,9 +68,9 @@ def _start(today: dt.date) -> tuple[dt.date, str | None]:
         d = dt.date.fromisoformat(ev["date"])
         if d >= today:
             continue
-        first = _monday(d) + dt.timedelta(weeks=1 + _easy_weeks_after(ev))
+        first = _monday(d) + dt.timedelta(weeks=1 + recovery.weeks(ev))
         if first > start:
-            start, after = first, ev["name"]
+            start, after = first, ev
     return start, after
 
 
@@ -311,24 +302,24 @@ def _info(k: str, cfg: dict[str, Any], week: dict[str, Any], monday: dt.date, ac
             "hard": {s: [(f, week["levels"][f]) for f in h] for s, h in week["hard"].items()}, "why": _why(week)}
 
 
-def _after_event(k: str, cfg: dict[str, Any], name: str) -> dict[str, Any]:
+def _after_event(k: str, cfg: dict[str, Any]) -> dict[str, Any]:
     return {"phase": None, "focus": k, "name": FOCUS[k]["name"], "scale": .6, "rel": .5, "long_sport": None, "long_km": None,
             "recovery": True, "deload": True, "note": "", "week_no": 0, "total": WEEKS, "block": 0, "week_idx": 0,
             "is_race_week": False, "runs": (cfg.get("sessions") or {}).get("run", 0), "ramp_start": False, "ramp_week": None,
-            "hard": {"run": [], "bike": []}, "why": [tr("Easy after {name}. The first block starts once you have recovered.", name=name)]}
+            "hard": {"run": [], "bike": []}, "why": []}
 
 
 def context(cfg: dict[str, Any], monday: dt.date, e_min: float | None) -> dict[str, Any]:
     """This week and the next one, in the same form as the phases of an event plan."""
     k, today = key(cfg), dt.date.today()
-    start, after = _start(today)
+    start, _ = _start(max(today, monday))               # also asked for the week after an event that is still to come
     this_monday = _monday(today)
-    played = _replay(k, cfg.get("sessions") or {}, start, this_monday) if start <= this_monday + dt.timedelta(weeks=1) else {"weeks": [], "acts": []}
+    played = _replay(k, cfg.get("sessions") or {}, start, max(start, this_monday))
     by = {w["monday"]: w for w in played["weeks"]}
 
     def info(mon: dt.date) -> dict[str, Any]:
         if mon < start:
-            return _after_event(k, cfg, after or "")
+            return _after_event(k, cfg)
         week = by.get(mon) or {**shape(k, cfg.get("sessions") or {}, (mon - start).days // 7), "levels": played["weeks"][-1]["levels"], "before": {}}
         return _info(k, cfg, week, min(mon, this_monday), played["acts"], e_min or 6.5)
 
@@ -381,7 +372,7 @@ def overview(cfg: dict[str, Any], paces: dict[str, Any] | None, ftp: int | None)
     sessions, this_monday = cfg.get("sessions") or {}, _monday(today)
     start, after = _start(today)
     out = {"focus": k, "name": FOCUS[k]["name"], "about": FOCUS[k]["about"], "progress": progress(k), "weeks": [], "block": 0,
-           "after": after if start > this_monday else None, "start": start.isoformat(),
+           "after": {"name": after["name"], "stages": recovery.stages(after)} if after and start > this_monday else None, "start": start.isoformat(),
            "missing": "bike" if k == "ftp" and not sessions.get("bike") else "run" if k == "run" and not sessions.get("run") else None}
     played = _replay(k, sessions, start, max(start, this_monday))
     by = {w["monday"]: w for w in played["weeks"]}

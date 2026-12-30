@@ -138,3 +138,6 @@ def pick(header: str | None) -> str:
         if code in NAMES:
             return code
     return "en"
+
+
+DAY_NAMES = [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")]

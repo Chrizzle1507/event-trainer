@@ -213,6 +213,38 @@ def _goal(vo2: float | None) -> dict[str, Any] | None:
             "time": f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"}
 
 
+def _longest_at(dist: list, secs: list, pace: float) -> float:
+    """Longest part of a run (km) with an average of `pace` seconds per km or faster."""
+    pts = [(d, t - pace * d) for d, t in zip(dist, secs) if d is not None and t is not None]
+    starts: list[tuple[float, float]] = []               # only starts with more time in hand than all before them
+    for p in pts:
+        if not starts or p[1] > starts[-1][1]:
+            starts.append(p)
+    best = 0.0
+    for d, f in reversed(pts):
+        while starts and starts[-1][1] >= f:
+            best = max(best, d - starts.pop()[0])
+    return best
+
+
+def at_pace(pace: float, weeks: int = 8) -> dict[str, Any]:
+    """How far you got in one go at that pace: in the last weeks and ever."""
+    since = (dt.date.today() - dt.timedelta(weeks=weeks)).isoformat()
+    now, best = None, None
+    for a in db.get_activities("run"):
+        k = (a["id"], round(pace * 10))
+        if k not in db.stretch_cache:
+            s = db.get_series(a["id"]) or {}
+            db.stretch_cache[k] = _longest_at(s.get("distance_km") or [], s.get("time_s") or [], pace)
+        hit = {"km": round(db.stretch_cache[k], 1), "date": a["start_time"][:10]}
+        if hit["km"] < 1:
+            continue
+        best = max(best or hit, hit, key=lambda x: x["km"])
+        if hit["date"] >= since:
+            now = max(now or hit, hit, key=lambda x: x["km"])
+    return {"now": now, "best": best, "weeks": weeks}
+
+
 def road(plan: dict[str, Any] | None) -> dict[str, Any]:
     """The way to the race in running km per week: what was run and what the own plan still holds."""
     if not plan or not plan.get("weeks"):
@@ -227,7 +259,7 @@ def road(plan: dict[str, Any] | None) -> dict[str, Any]:
     weeks = []
     for w in plan["weeks"]:
         start = dt.date.fromisoformat(w["date"])
-        kms = [_middle(x["dist"]) for x in w["sessions_list"] if x["sport"] == "run" and not x.get("rest")]
+        kms = [_middle(x["dist"]) for x in w["sessions_list"] if x["sport"] == "run" and x["kind"] not in ("rest", "race")]
         planned, done = sum(kms), sum(runs.get(start, []))
         weeks.append({"date": w["date"], "done": round(done, 1), "long": round(max(runs.get(start, [0])), 1),
                       "open": round(max(0, planned - done)) if start >= monday else 0,
@@ -238,7 +270,14 @@ def road(plan: dict[str, Any] | None) -> dict[str, Any]:
 
     ahead = [w for w in weeks if w["open"] and not w["race"]]       # the race itself is no training
     recent = [km for i in range(0, 7) for km in runs.get(monday - dt.timedelta(weeks=i), [])]
-    return {"available": True, "name": plan["event"]["name"], "weeks": weeks,
+    ev = plan["event"]
+    race, goal = ev["target_distance_km"], ev.get("goal_time_s")
+    longs = [_middle(x["dist"]) for w in plan["weeks"] if w["date"] >= monday.isoformat()
+             for x in w["sessions_list"] if x["kind"] == "long" and x["sport"] == "run" and not x.get("done")]
+    big = 25 if race >= 30 else round(race * .7)
+    return {"available": True, "name": ev["name"], "weeks": weeks, "race_km": race,
+            "pace": {"pace": _pace(goal / race), **at_pace(goal / race * 1.004)} if goal else None,       # a second of grace
+            "longs": {"left": len(longs), "big": sum(1 for km in longs if km >= big), "from": big, "next": round(longs[0])} if longs else None,
             "avg": round(average(0)), "avg_before": round(average(4)), "longest": round(max(recent, default=0)),
             "peak_km": max((round(w["done"] + w["open"]) for w in ahead), default=None),
             "peak_long": max((w["plan_long"] for w in ahead), default=None)}
