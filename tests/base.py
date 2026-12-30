@@ -35,6 +35,8 @@ def config(rest_days: int = 1, hours: float = 6, **sessions: int) -> dict:
 
 class Case(unittest.TestCase):
     def setUp(self) -> None:
+        db.split_cache.clear()                  # every runner uses the same numbers for the activities
+        db.stretch_cache.clear()
         with db.get_conn() as con:
             for table in ("activities", "events", "plan_overrides", "plan_second", "settings", "series"):
                 con.execute(f"DELETE FROM {table}")

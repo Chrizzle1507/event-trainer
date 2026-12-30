@@ -458,7 +458,7 @@ def settle(profile: dict[str, Any]) -> dict[str, Any]:
     if doubt(out):
         out.pop("race")
     if out.get("nonstop") is not None and recorded("run"):
-        out["nonstop"] = min(out["nonstop"], round((longest_ever("run", 56) or longest_ever("run"))["min"]))
+        out["nonstop"] = min(out["nonstop"], round((longest_ever("run", 56, "min") or longest_ever("run", by="min"))["min"]))
     if out.get("swim_nonstop") is not None and recorded("swim"):
         out["swim_nonstop"] = min(out["swim_nonstop"], round(longest_ever("swim")["km"] * 1000))
     return out

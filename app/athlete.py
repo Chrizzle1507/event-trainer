@@ -78,10 +78,10 @@ def recorded(sport: str) -> bool:
     return sum(1 for s in rows if s["sport"] == sport and (today - s["day"]).days <= 365) >= 4
 
 
-def longest_ever(sport: str, days: int = 365) -> dict[str, Any] | None:
-    """The longest session of this sport in the last `days`."""
+def longest_ever(sport: str, days: int = 365, by: str = "km") -> dict[str, Any] | None:
+    """The longest session of this sport in the last `days`, by "km" or by "min"."""
     since = dt.date.today() - dt.timedelta(days=days)
-    return max((s for s in sessions() if s["sport"] == sport and s["day"] >= since), key=lambda s: s["km"], default=None)
+    return max((s for s in sessions() if s["sport"] == sport and s["day"] >= since), key=lambda s: s[by], default=None)
 
 
 def _median(xs: list[float]) -> float | None:
@@ -280,7 +280,7 @@ def facts(weeks: int = 6) -> dict[str, Any]:
         out[sport] = {"n": round(len(mine) / span, 1), "load": round(sum(map(amount, mine)) / span), "long": round(max(map(amount, mine), default=0)),
                       "km": round(sum(s["km"] for s in mine) / span, 1), "long_km": round(max((s["km"] for s in mine), default=0), 1),
                       "usual": round(me.usual(sport, me.now)), "break": off if back == 0 and off >= 2 else 0, "recorded": recorded(sport)}
-        top = longest_ever(sport)
+        top = longest_ever(sport, by="km" if sport == "swim" else "min")
         out[sport]["top"] = round(amount(top)) if top else 0        # the longest of the last year
     pace, fit = me.easy_pace(), me.fitness()
     out["run"]["pace"] = round(pace) if pace else None
