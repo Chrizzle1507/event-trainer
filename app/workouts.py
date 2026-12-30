@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from .i18n import apply, tr
+from .library import length
 
 BIG_MIN = 45                    # a big strength session is never shorter
 
@@ -105,7 +106,7 @@ def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dic
             lk = ctx.get("long_km")
             if lk:
                 mins = round(lk / 28 * 60)  # ~28 km/h GA1
-                dur = f"~{mins} min" if mins < 90 else f"~{round(mins / 60, 1):g} h"
+                dur = length(mins)
                 dist = f"~{lk:g} km"
             else:
                 dur, dist = "2–3 h", "~60–90 km"

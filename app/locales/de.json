@@ -963,6 +963,9 @@
   "Look for a race from {0} on": "Rennen ab dem {0} suchen",
   "Finish it well, without a goal time": "Gut ankommen, ohne Zielzeit",
   "This goal is out of reach": "Dieses Ziel ist nicht erreichbar",
-  "This works": "Das geht"
+  "This works": "Das geht",
+  "Plan without a watch": "Plan ohne Uhr",
+  "Your first plan": "Dein erster Plan",
+  "Four short steps: your goal, where you stand, your time, a preview. With Garmin connected the app reads your level from your training.": "Vier kurze Schritte: dein Ziel, dein Stand, deine Zeit, eine Vorschau. Mit verbundenem Garmin liest die App deinen Stand aus deinem Training."
  }
 }

@@ -178,6 +178,9 @@ def status() -> dict[str, Any]:
     return {
         "logged_in": garmin_sync.has_token(),
         "activity_count": db.activity_count(),
+        # nothing recorded, no event, no week of your own: there is nothing a plan could be based on
+        "fresh": not db.activity_count() and not db.get_events() and not db.get_setting("week_config"),
+        "folder": str(db.DB_PATH.parent),
         "last_sync": db.get_setting("last_sync"),
         "last_sync_count": db.get_setting("last_sync_count"),
     }

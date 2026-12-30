@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/style.css?v=68" />
+  <link rel="stylesheet" href="/static/style.css?v=69" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -68,7 +68,7 @@
   <section id="dashboard" class="tab active loading">
     <div id="noData" class="empty hidden">
       <div><h2>Welcome</h2><p>Connect Garmin or import a file, then the plan adapts to your training.</p></div>
-      <button onclick="openPage('/settings')">Connect Garmin</button>
+      <div class="wiz-offers"><button onclick="openPage('/settings')">Connect Garmin</button><button class="ghost" id="noWatch" onclick="openPage('/plan')">Plan without a watch</button></div>
     </div>
     <div class="today">
       <div class="today-photo"><img src="/static/photo-start.jpg?v=50" alt="" /></div>
@@ -285,7 +285,7 @@
       <h3>Garmin</h3>
       <p id="connStatus"></p>
       <div id="loginWrap">
-        <p class="muted">Your password is only used to sign in and is not stored. A session token stays on this computer in <code>data/.garmin_token</code>.</p>
+        <p class="muted">Your password is only used to sign in and is not stored. A session token stays on this computer in <code class="folder">data</code>.</p>
         <form id="loginForm" class="form">
           <div class="form-grid">
             <label>Email<input name="email" type="email" autocomplete="username" required /></label>
@@ -331,7 +331,7 @@
       </div>
       <div id="importMsg" class="msg"></div>
     </details>
-    <p class="muted">All data stays on your computer in <code>data/trainer.db</code>.</p>
+    <p class="muted">All data stays on your computer in <code class="folder">data</code>.</p>
   </section>
 </main>
 
@@ -349,6 +349,6 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/app.js?v=68"></script>
+<script src="/static/app.js?v=69"></script>
 </body>
 </html>

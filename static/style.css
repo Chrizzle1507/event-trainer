@@ -178,6 +178,8 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; }
 .today.slim .countdown { background: none; padding: 0; align-self: center; } .today.slim .countdown span { color: var(--muted); }
 .terminus.slim { min-height: 0; background: var(--panel); color: var(--text); border-radius: var(--r); box-shadow: var(--sc-e1); } .terminus.slim .cap { margin: 0; background: none; } .terminus.slim .cap p { color: var(--muted); }
 /* before the first sync */
+.folder { overflow-wrap: anywhere; }
+#dashboard.fresh > :not(#noData) { display: none; }
 #noData:not(.hidden) { box-shadow: var(--sc-e1); display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; } #noData h2 { margin-bottom: 4px; } #noData p { color: var(--muted); }
 .no-data > :is(#gauges, .sec-head, #statCards, .panel), .no-garmin .to-watch { display: none; }
 

@@ -163,6 +163,8 @@ async function refreshStatus() {
   $("#loginWrap").classList.toggle("hidden", s.logged_in);
   $("#logoutBtn").classList.toggle("hidden", !s.logged_in);
   $("#noData").classList.toggle("hidden", s.activity_count > 0);
+  $("#dashboard").classList.toggle("fresh", s.fresh);
+  $$(".folder").forEach(x => x.textContent = s.folder);
   $("#dashboard").classList.toggle("no-data", !s.activity_count);      // empty charts tell nothing
   document.body.classList.toggle("no-garmin", !s.logged_in);
   return s;
@@ -172,6 +174,7 @@ async function refreshStatus() {
 async function loadDashboard() {
   // every part appears as soon as its own answer is there
   await Promise.all([
+    refreshStatus().catch(() => {}),
     api("/api/suggestion").catch(() => null).then(renderSuggest).finally(() => $("#dashboard").classList.remove("loading")),
     api(`/api/summary?sport=all&weeks=${dashWeeks}`).then(renderCards),
     nightLine(),
@@ -1213,7 +1216,7 @@ async function wizTake(i) {
   else { wiz.timed = false; wiz.legs = {}; }
   if (o.kind === "km") { if (wiz.sport === "bike") wiz.km = o.value; else wiz.preset = o.value; }
   if (o.kind === "date") wiz.date = o.value;
-  $$(".wiz-offers button").forEach(b => b.disabled = true);
+  $$("#wizard .wiz-offers button").forEach(b => b.disabled = true);
   try { await wizDraft(); drawWizard(); wizTop(); } catch (x) { drawWizard(); wizError(x.message); }
 }
 const wizDraft = async () => { wiz.plan = await api("/api/plan-draft", { method: "POST", body: JSON.stringify(wizBody(true)) }); };
@@ -1299,8 +1302,13 @@ const stagesHTML = xs => `<div class="panel stages"><h3>${T`After the race`}</h3
   !x.to ? T`from ${fmtDateShort(x.from)}` : x.from === x.to ? fmtDateShort(x.from) : T`${fmtDateShort(x.from)} to ${fmtDateShort(x.to)}`}</span></span><span class="grow">${x.text}</span></div>`).join("")}</div></div>`;
 // without an event the plan page shows the block of the chosen focus
 async function showFocus() {
-  const seq = ++planReqSeq, o = await api("/api/focus");
+  const seq = ++planReqSeq, [o, s] = await Promise.all([api("/api/focus"), api("/api/status")]);
   if (seq !== planReqSeq) return;
+  if (s.fresh) {
+    $("#planView").innerHTML = `<div class="plan-top"><div><h1>${T`Your first plan`}</h1><p class="meta">${T`Four short steps: your goal, where you stand, your time, a preview. With Garmin connected the app reads your level from your training.`}</p></div>
+      <div class="wiz-offers"><button onclick="$('#newEvent').open = true; wizTop()">${T`Plan for an event`}</button><button class="ghost" onclick="openPage('/settings')">${T`Connect Garmin`}</button></div></div>`;
+    return;
+  }
   const now = o.weeks.find(w => w.current), bare = t => t.replace(/^(Rad|Bike) – /, "");
   $("#planView").innerHTML = `<div class="plan-top"><div><h1>${esc(o.name)}</h1>
       <p class="meta">${o.after ? T`Easy after ${esc(o.after.name)}. The first block starts on ${fmtDateShort(o.start)}` : T`Block ${o.block}, week ${now?.no || 1} of ${o.weeks.length}`}</p></div><button onclick="$('#newEvent').open = true; wizTop()">${T`Plan for an event`}</button></div>${o.after ? stagesHTML(o.after.stages) : ""}
@@ -1417,7 +1425,7 @@ function renderFill(f) {
 (async function init() {
   showNightSwitch(0); api("/api/nights").then(d => showNightSwitch(d.stored)).catch(() => {});
   if (location.pathname !== "/") openPage(location.pathname, false);
-  await Promise.all([refreshStatus(), loadDashboard()]); parallax(); await initConfigEditors();
+  await loadDashboard(); parallax(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once
   (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });
 })();

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests.base import Case
 
-from app import main
+from app import db, main
 
 ROOT = Path(__file__).resolve().parent.parent
 OWN = "127.0.0.1:8771"
@@ -46,6 +46,14 @@ class Web(Case):
         eid = self.event(42.195, 14)["id"]
         for path in ("/", "/plan", "/api/events", "/api/week-config", "/api/focus", f"/api/plan-overview/{eid}"):
             self.assertEqual(call("GET", path), 200, path)
+
+    def test_first_start_shows_no_invented_plan(self) -> None:
+        with db.get_conn() as con:
+            con.execute("DELETE FROM activities")
+            con.execute("DELETE FROM settings")
+        self.assertTrue(main.status()["fresh"])
+        db.set_setting("week_config", {"sessions": {"run": 3}})
+        self.assertFalse(main.status()["fresh"])
 
     def test_own_page_may_write(self) -> None:
         body = {"name": "A", "date": "2027-06-06", "sport": "run", "target_distance_km": 10}
