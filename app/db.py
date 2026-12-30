@@ -100,6 +100,9 @@ def init_db() -> None:
         conn.execute("""CREATE TABLE IF NOT EXISTS plan_second (
             date TEXT PRIMARY KEY, sport TEXT, kind TEXT, title TEXT, intensity TEXT,
             auto INTEGER DEFAULT 0)""")
+        # Garmin's VO2max with one decimal; the activities only carry the rounded number
+        conn.execute("""CREATE TABLE IF NOT EXISTS vo2max (
+            date TEXT, sport TEXT, value REAL, PRIMARY KEY (date, sport))""")
         # migrations: add columns if missing
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         if "config" not in cols:
@@ -274,6 +277,20 @@ def weather_ids() -> set[int]:
 def weather_count() -> int:
     with get_conn() as conn:
         return conn.execute("SELECT COUNT(*) AS c FROM weather").fetchone()["c"]
+
+
+# ---------- VO2max (Garmin) ----------
+
+def set_vo2max(rows: list[tuple[str, str, float]]) -> None:
+    with get_conn() as conn:
+        conn.executemany("INSERT INTO vo2max (date, sport, value) VALUES (?,?,?) "
+                         "ON CONFLICT(date, sport) DO UPDATE SET value=excluded.value", rows)
+
+
+def get_vo2max(sport: str = "run") -> list[tuple[str, float]]:
+    with get_conn() as conn:
+        return [(r["date"], r["value"]) for r in
+                conn.execute("SELECT date, value FROM vo2max WHERE sport=? ORDER BY date", (sport,))]
 
 
 # ---------- plan overrides (edited day plans) ----------

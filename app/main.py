@@ -277,17 +277,24 @@ def insights() -> dict[str, Any]:
             "heat": analytics.heat_impact()}
 
 
+def _race_plan() -> dict[str, Any] | None:
+    """Plan of the next running race."""
+    ev = training_insights._next_run_event()
+    return suggestions.plan_overview(ev["id"]) if ev else None
+
+
 @app.get("/api/overview")
 @cached
 def analysis_overview() -> dict[str, Any]:
-    return training_insights.overview()
+    return training_insights.overview(_race_plan())
 
 
 @app.get("/api/run-analysis")
 @cached
 def run_analysis() -> dict[str, Any]:
     pace = training_insights.pace_at_pulse()
-    return {"pace": pace, "compare": training_insights.run_compare(pulse=pace.get("pulse")),
+    return {"vo2": training_insights.vo2_trend(), "road": training_insights.road(_race_plan()),
+            "pace": pace, "compare": training_insights.run_compare(pulse=pace.get("pulse")),
             "long": training_insights.long_runs(), "heat": analytics.heat_impact()}
 
 
@@ -301,6 +308,12 @@ def power_curve() -> dict[str, Any]:
 @cached
 def suggestion() -> dict[str, Any]:
     return suggestions.build()
+
+
+@app.get("/api/home")
+@cached
+def home() -> dict[str, Any]:
+    return training_insights.home(json.loads(suggestion().body))
 
 
 class OverrideIn(BaseModel):
@@ -545,6 +558,7 @@ def _warm_up() -> None:
     """Compute what the first page needs while the browser is still opening."""
     try:
         suggestion()
+        home()
         form()
         summary(sport="all", weeks=12)
         activities(sport="all", limit=500)

@@ -668,12 +668,28 @@ def estimate_ftp() -> int | None:
     return round(best * 0.95) if best else None
 
 
-def _latest_vo2() -> float | None:
+def vo2_points() -> list[tuple[str, float]]:
+    """Garmin's running VO2max as (day, value), oldest first. Exact values if they were synced,
+    otherwise the rounded ones from the activities."""
+    exact = db.get_vo2max("run")
+    if exact:
+        return exact
+    out = {}
     for a in db.get_activities("run"):
-        raw = json.loads(a["raw"]) if a.get("raw") else {}
-        if raw.get("vO2MaxValue"):
-            return raw["vO2MaxValue"]
-    return None
+        if a.get("raw") and (v := json.loads(a["raw"]).get("vO2MaxValue")):
+            out[a["start_time"][:10]] = float(v)
+    return sorted(out.items())
+
+
+def vo2_on(points: list[tuple[str, float]], day: dt.date) -> float | None:
+    """The value that was valid on a day (None if the last one is older than 60 days)."""
+    old = (day - dt.timedelta(days=60)).isoformat()
+    return next((v for d, v in reversed(points) if old <= d <= day.isoformat()), None)
+
+
+def _latest_vo2() -> float | None:
+    points = vo2_points()
+    return points[-1][1] if points else None
 
 
 def vdot_race_time(vdot: float, dist_km: float) -> float:
@@ -719,32 +735,15 @@ def performance_vdot(efforts: list[dict[str, Any]]) -> float | None:
 
 
 def vo2max_info() -> dict[str, Any] | None:
-    """Garmin's VO2max (running) — current value, race times it implies, and the
-    weekly trend over the last 2 years."""
-    pts: list[tuple[str, float]] = []
-    since = (dt.date.today() - dt.timedelta(days=730)).isoformat()
-    for a in db.get_activities("run", since=since):
-        raw = json.loads(a["raw"]) if a.get("raw") else {}
-        if raw.get("vO2MaxValue"):
-            pts.append(((a.get("start_time") or "")[:10], float(raw["vO2MaxValue"])))
-    if not pts:
+    """Garmin's VO2max (running) and the race times it implies."""
+    current = _latest_vo2()
+    if not current:
         return None
-    pts.sort()
-    current = pts[-1][1]
-    weekly: dict[str, float] = {}
-    for d, v in pts:                                             # last value per ISO week
-        day = dt.date.fromisoformat(d)
-        weekly[(day - dt.timedelta(days=day.weekday())).isoformat()] = v
-    weeks = sorted(weekly)
-    year_ago = [v for d, v in pts if d <= (dt.date.today() - dt.timedelta(days=365)).isoformat()]
     return {
         "value": current,
-        "perf_vdot": performance_vdot(best_efforts()),
-        "delta_year": round(current - year_ago[-1], 1) if year_ago else None,
         "predictions": [{"label": lbl, "distance_km": km, "time_s": round(vdot_race_time(current, km)),
                          "pace": _fmt_pace(vdot_race_time(current, km) / km) + " /km"}
                         for lbl, km in STD_DISTANCES],
-        "trend": {"labels": [f"{w[8:10]}.{w[5:7]}.{w[2:4]}" for w in weeks], "values": [weekly[w] for w in weeks]},
     }
 
 

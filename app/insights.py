@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
+import re
 import statistics as st
 from typing import Any
 
@@ -183,87 +185,183 @@ def power_curve(days: int = 90) -> dict[str, Any]:
             "now": now, "before": before, "year": year}
 
 
-# ---------- race check ----------
+# ---------- figures known from Runalyze ----------
+# Rebuilt from its public help pages (runalyze.com/help/category/calculations). Where a formula
+# is not published there, the comment says what is used instead.
 
-def race_check() -> dict[str, Any]:
-    """Facts for the next running race: longest run, stability, distance at goal pace."""
-    today = dt.date.today()
-    ev = next((e for e in db.get_events() if e["date"] >= today.isoformat() and e["sport"] == "run"), None)
-    if not ev:
+
+def vo2_trend() -> dict[str, Any]:
+    """Garmin's VO2max: every value, the high, and how it compares with earlier."""
+    points, today = analytics.vo2_points(), dt.date.today()
+    if not points:
         return {"available": False}
-    race = ev["target_distance_km"]
-    runs = db.get_activities("run", since=(today - dt.timedelta(weeks=6)).isoformat())
-    longest = max(runs, key=lambda a: a.get("distance_m") or 0, default=None)
-    items = []
-    if longest:
-        items.append({"k": "Längster Lauf", "v": f"{_de(longest['distance_m'] / 1000)} km",
-                      "s": "in den letzten 6 Wochen"})
-    lr = long_runs(1)["rows"] if race >= 15 else []
-    if lr:
-        items.append({"k": "Letzter Longrun", "v": f"{_de(max(0, lr[0]['drift']))} %",
-                      "s": "Tempoverlust hinten raus, " + ("stabil" if lr[0]["drift"] < STEADY else f"unter {STEADY:g} % ist gut")})
-    if ev.get("goal_time_s"):
-        goal = ev["goal_time_s"] / race
-        since = (today - dt.timedelta(weeks=4)).isoformat()
-        m = 0.0
-        for a in runs:
-            if a["start_time"][:10] >= since and (s := db.get_series(a["id"])):
-                m += sum(x[2] for x in _segments(s) if goal - 15 <= x[1] / x[2] * 1000 <= goal + 8)
-        items.append({"k": "Im Renntempo", "v": f"{_de(m / 1000)} km",
-                      "s": f"um {_pace(goal)} /km, letzte 4 Wochen"})
-    return {"available": bool(items), "name": ev["name"], "items": items,
-            "weeks": max(0, (dt.date.fromisoformat(ev["date"]) - today).days // 7)}
+    year = [p for p in points if p[0] >= (today - dt.timedelta(days=365)).isoformat()]
+    best = max(year or points, key=lambda p: p[1])
+    return {"available": True, "points": points, "now": points[-1][1], "date": points[-1][0],
+            "month_ago": analytics.vo2_on(points, today - dt.timedelta(weeks=4)),
+            "year_ago": analytics.vo2_on(points, today - dt.timedelta(days=365)),
+            "best": {"date": best[0], "value": best[1]}, "goal": _goal(points[-1][1])}
+
+
+def _next_run_event() -> dict[str, Any] | None:
+    today = dt.date.today().isoformat()
+    return next((e for e in db.get_events() if e["date"] >= today and e["sport"] == "run"), None)
+
+
+def _goal(vo2: float | None) -> dict[str, Any] | None:
+    """VO2max that the goal time of the next race asks for."""
+    ev = _next_run_event()
+    if not ev or not ev.get("goal_time_s") or not vo2:
+        return None
+    s = int(ev["goal_time_s"])
+    return {"name": ev["name"], "needs": analytics.vdot_for_time(s, ev["target_distance_km"]),
+            "time": f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}"}
+
+
+def road(plan: dict[str, Any] | None) -> dict[str, Any]:
+    """The way to the race in running km per week: what was run and what the own plan still holds."""
+    if not plan or not plan.get("weeks"):
+        return {"available": False}
+    today = dt.date.today()
+    monday = today - dt.timedelta(days=today.weekday())
+    first = dt.date.fromisoformat(plan["weeks"][0]["date"])
+    runs: dict[dt.date, list[float]] = {}
+    for a in db.get_activities("run", since=min(first, monday - dt.timedelta(weeks=8)).isoformat()):
+        d = dt.date.fromisoformat(a["start_time"][:10])
+        runs.setdefault(d - dt.timedelta(days=d.weekday()), []).append((a.get("distance_m") or 0) / 1000)
+    weeks = []
+    for w in plan["weeks"]:
+        start = dt.date.fromisoformat(w["date"])
+        kms = [_middle(x["dist"]) for x in w["sessions_list"] if x["sport"] == "run" and not x.get("rest")]
+        planned, done = sum(kms), sum(runs.get(start, []))
+        weeks.append({"date": w["date"], "done": round(done, 1), "long": round(max(runs.get(start, [0])), 1),
+                      "open": round(max(0, planned - done)) if start >= monday else 0,
+                      "plan_long": round(max(kms, default=0)) if start >= monday else 0, "race": bool(w.get("is_race_week"))})
+
+    def average(offset):          # four full weeks, the running one does not count yet
+        return sum(sum(runs.get(monday - dt.timedelta(weeks=i + offset), [])) for i in range(1, 5)) / 4
+
+    ahead = [w for w in weeks if w["open"] and not w["race"]]       # the race itself is no training
+    recent = [km for i in range(0, 7) for km in runs.get(monday - dt.timedelta(weeks=i), [])]
+    return {"available": True, "name": plan["event"]["name"], "weeks": weeks,
+            "avg": round(average(0)), "avg_before": round(average(4)), "longest": round(max(recent, default=0)),
+            "peak_km": max((round(w["done"] + w["open"]) for w in ahead), default=None),
+            "peak_long": max((w["plan_long"] for w in ahead), default=None)}
+
+
+def load_figures(form: dict[str, Any]) -> list[dict[str, Any]]:
+    """Workload ratio and monotony with the limits Runalyze publishes."""
+    out = []
+    if form["fitness"] > 5:
+        r = form["fatigue"] / form["fitness"]
+        out.append({"k": "Belastungsverhältnis", "v": _de(round(r, 2), 2),
+                    "s": "wenig Reiz, unter 0,8" if r < .8 else "guter Bereich, 0,8 bis 1,3" if r <= 1.3
+                    else "hoch, über 1,3" if r <= 1.5 else "sehr hoch, über 1,5"})
+    today = dt.date.today()
+    day: dict[str, float] = {}
+    for a in db.get_activities(None, since=(today - dt.timedelta(days=8)).isoformat()):
+        k = a["start_time"][:10]
+        day[k] = day.get(k, 0) + analytics._session_load(a)
+    end = today if day.get(today.isoformat()) else today - dt.timedelta(days=1)     # today may still be open
+    loads = [day.get((end - dt.timedelta(days=i)).isoformat(), 0.0) for i in range(7)]
+    if m := st.mean(loads):
+        mono = m / (st.pstdev(loads) + m)
+        out.append({"k": "Monotonie", "v": f"{round(mono * 100)} %",
+                    "s": "abwechslungsreich, unter 60 %" if mono < .6 else "eher eintönig, über 60 %" if mono <= .67
+                    else "zu eintönig, über 67 %"})
+    return out
 
 
 # ---------- overview ----------
 
-def overview() -> dict[str, Any]:
-    """The few sentences that matter. dir: up = better, down = worse, flat = unchanged."""
-    cards, focus = [], None
+def overview(plan: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The figures that matter, each with a sentence. dir: up = better, down = worse, flat = unchanged."""
+    cards, figures, focus = [], [], None
+
+    def trend(d, limit):
+        return "flat" if abs(d) < limit else "up" if d > 0 else "down"
+
+    v = vo2_trend()
+    if v.get("now"):
+        old = [f"vor {name} {_de(v[key])}" for name, key in (("vier Wochen", "month_ago"), ("einem Jahr", "year_ago")) if v[key]]
+        text = "Von Garmin." + (f" {' und '.join(old)}.".replace(" vor", " Vor", 1) if old else "")
+        if g := v["goal"]:
+            text += f" Für {g['time']} brauchst du etwa {_de(g['needs'])}."
+        cards.append({"view": "run", "title": "VO₂max", "head": _de(v["now"]), "text": text,
+                      "dir": trend(v["now"] - (v["month_ago"] or v["now"]), .5)})
+    r = road(plan)
+    if r["available"] and r["avg"]:
+        text = f"Schnitt pro Woche über vier Wochen, dein längster Lauf hatte {r['longest']} km."
+        if r["peak_km"]:
+            text += f" Dein Plan steigert bis auf {r['peak_km']} km pro Woche und {r['peak_long']} km am Stück."
+        cards.append({"view": "run", "title": "Laufkilometer", "head": f"{r['avg']}\u00a0km", "text": text,
+                      "dir": trend(r["avg"] - r["avg_before"], 3)})
     form = analytics.form_curve()
     if form.get("available") and len(form["ctl"]) > 28:
         now, old = form["fitness"], form["ctl"][-29]
-        d = now - old
-        cards.append({"view": "load", "title": "Fitness",
-                      "dir": "flat" if abs(d) < 3 else "up" if d > 0 else "down",
-                      "head": "Bleibt gleich" if abs(d) < 3 else "Steigt" if d > 0 else "Sinkt",
-                      "text": f"{_de(now, 0)} Punkte, vor vier Wochen waren es {_de(old, 0)}. {form['message']}"})
-    pace = pace_at_pulse()
-    comp = run_compare(pulse=pace.get("pulse"))
-    if pace.get("trend"):
-        t = pace["trend"]
-        head = {"flat": "Etwa gleich", "up": "Schneller", "down": "Langsamer"}[t["dir"]]
-        text = f"Bei Puls {pace['pulse']} läufst du {t['now']} /km, in den acht Wochen davor {t['before']}."
-        if comp.get("available") and abs(comp["diff_s"]) >= CLEAR_S:
-            text += f" Vor einem Jahr warst du {abs(comp['diff_s'])} s {'langsamer' if comp['diff_s'] > 0 else 'schneller'}."
-        cards.append({"view": "run", "title": "Lockeres Lauftempo", "dir": t["dir"], "head": head, "text": text})
-    lr = long_runs()["rows"]
-    recent = [x for x in lr if x["date"] >= (dt.date.today() - dt.timedelta(weeks=6)).isoformat()]
-    if recent:
-        x = recent[0]
-        ok = x["drift"] < STEADY
-        text = (f"Zuletzt {_de(x['km'])} km mit {_de(x['drift'])} % Tempoverlust bei gleichem Puls." if x["drift"] >= .5
-                else f"Zuletzt {_de(x['km'])} km ohne Tempoverlust bei gleichem Puls.")
-        worst = max(recent, key=lambda y: y["drift"])
-        if worst is not x and worst["drift"] >= STEADY:
-            text += f" Am {worst['date'][8:10]}.{worst['date'][5:7]}. waren es über {_de(worst['km'])} km {_de(worst['drift'])} %."
-        cards.append({"view": "run", "title": "Longrun", "dir": "up" if ok else "down",
-                      "head": "Stabil bis zum Ende" if ok else "Hinten raus schwer", "text": text})
-        if worst["drift"] >= STEADY:
-            focus = ("Lauf den nächsten Longrun in der ersten Hälfte bewusst ruhig und trink unterwegs. "
-                     f"Ziel sind unter {STEADY:g} % Tempoverlust.")
+        cards.append({"view": "load", "title": "Fitness", "dir": trend(now - old, 3), "head": _de(now, 0),
+                      "text": f"Deine Trainingslast über 42 Tage, alle Sportarten. Vor vier Wochen waren es {_de(old, 0)}."})
+        figures = [{"k": "Ermüdung", "v": _de(form["fatigue"], 0), "s": "Trainingslast über 7 Tage"},
+                   {"k": "Form", "v": _de(form["form"], 0), "s": form["message"]}] + load_figures(form)
     p = power_curve()
     if p["available"]:
         i = 3 if p["now"][3] and p["before"][3] else 2
         a, b = p["now"][i], p["before"][i]
         if a and b:
-            d = (a / b - 1) * 100
-            cards.append({"view": "bike", "title": f"Rad, beste {p['labels'][i]}",
-                          "dir": "flat" if abs(d) < 3 else "up" if d > 0 else "down",
-                          "head": f"{a} W", "text": f"In den 90 Tagen davor waren es {b} W"
-                          + (f", vor einem Jahr {p['year'][i]} W." if p["year"][i] else ".")})
-    if not focus:
-        z = analytics.zone_distribution()
-        if z.get("available") and z["model"] in ("schwellenbetont", "zonen"):
-            focus = z["verdict"]
-    return {"cards": cards, "focus": focus, "race": race_check()}
+            cards.append({"view": "bike", "title": f"Rad, beste {p['labels'][i]}", "dir": trend((a / b - 1) * 100, 3),
+                          "head": f"{a}\u00a0W", "text": f"In den 90 Tagen davor waren es {b}\u00a0W"
+                          + (f", vor einem Jahr {p['year'][i]}\u00a0W." if p["year"][i] else ".")})
+    z = analytics.zone_distribution()
+    if z.get("available") and z["model"] in ("schwellenbetont", "zonen"):
+        focus = z["verdict"]
+    return {"cards": cards, "figures": figures, "focus": focus}
+
+
+# ---------- home: gauges ----------
+
+def _middle(text: str) -> float:
+    """'7–10 km' → 8.5"""
+    nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:[.,]\d+)?", text or "")][:2]
+    return sum(nums) / len(nums) if nums else 0
+
+
+def _minutes(text: str) -> float:
+    """Planned duration of a session text like '45–60 min' or '~1:35 h', in minutes."""
+    if m := re.search(r"(\d+):(\d\d)", text or ""):
+        return int(m[1]) * 60 + int(m[2])
+    nums = [float(x.replace(",", ".")) for x in re.findall(r"\d+(?:,\d+)?", text or "")][:2]
+    return sum(nums) / len(nums) * (60 if re.search(r"\bh\b", text) else 1) if nums else 0
+
+
+def home(plan: dict[str, Any]) -> dict[str, Any]:
+    """Small pictures for the start page: how full the week is, the form and the last 12 weeks."""
+    today = dt.date.today()
+    monday = today - dt.timedelta(days=today.weekday())
+    acts = [a for a in db.get_activities(None, since=(monday - dt.timedelta(weeks=11)).isoformat()) if a.get("start_time")]
+    done: dict[str, float] = {}
+    for a in acts:
+        if a["start_time"][:10] >= monday.isoformat() and a["sport"] != "other":
+            done[a["sport"]] = done.get(a["sport"], 0) + (a.get("duration_s") or 0) / 60
+    todo: dict[str, float] = {}
+    for d in plan["week"]:
+        for x in (d, d.get("second")):
+            if x and x["kind"] != "rest" and not x.get("skipped") and not x.get("done") and d["date"] >= today.isoformat():
+                todo[x["sport"]] = todo.get(x["sport"], 0) + _minutes((x.get("detail") or {}).get("dur"))
+    done_min, total = sum(done.values()), sum(done.values()) + sum(todo.values())
+    order = ["run", "bike", "swim", "strength"]
+    rings = [{"sport": sp, "pct": round(100 * done.get(sp, 0) / (done.get(sp, 0) + todo.get(sp, 0)))}
+             for sp in order if done.get(sp, 0) + todo.get(sp, 0) > 0]
+    load: dict[str, float] = {}
+    mins: dict[str, float] = {}
+    for a in acts:
+        k = a["start_time"][:10]
+        load[k] = load.get(k, 0) + analytics._session_load(a)
+        mins[k] = mins.get(k, 0) + (a.get("duration_s") or 0) / 60
+    top = sorted(load.values())[int(len(load) * .9)] if load else 1      # one huge day must not pale the rest
+    days = [(monday - dt.timedelta(weeks=11) + dt.timedelta(days=i)) for i in range(84)]
+    form = analytics.form_curve()
+    return {"week": {"done_h": round(done_min / 60, 1), "total_h": round(total / 60, 1),
+                     "pct": round(100 * done_min / total) if total else 0, "rings": rings},
+            "form": {"value": form["form"], "state": form["state"]} if form.get("available") else None,
+            "days": [{"date": d.isoformat(), "min": round(mins.get(d.isoformat(), 0)), "future": d > today,
+                      "level": min(4, math.ceil(load[d.isoformat()] / top * 4)) if load.get(d.isoformat()) else 0} for d in days]}

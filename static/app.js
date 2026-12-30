@@ -136,8 +136,8 @@ async function refreshStatus() {
 async function loadDashboard() {
   // every part appears as soon as its own answer is there
   await Promise.all([
-    api("/api/suggestion").catch(() => null).then(renderSuggest),
-    Promise.all([api(`/api/summary?sport=all&weeks=${dashWeeks}`), api("/api/form").catch(() => null)]).then(x => renderCards(...x)),
+    api("/api/suggestion").catch(() => null).then(renderSuggest).finally(() => $("#dashboard").classList.remove("loading")),
+    api(`/api/summary?sport=all&weeks=${dashWeeks}`).then(renderCards),
     api("/api/activities?sport=all&limit=500").then(acts => { allActs = acts; renderActs(); }),
   ]);
 }
@@ -152,6 +152,42 @@ function renderSuggest(s) {
   renderToday(s); renderHints(s); renderWeek();
   $("#prepBox").innerHTML = racePrepHTML(s.race_prep, true);
   sc?.layout();
+  return api("/api/home").then(renderGauges).catch(() => {});
+}
+// one ring per sport, like the rings on a watch: full circle = everything planned for the week is done
+function ringsSvg(rings) {
+  const W = rings.length > 3 ? 14 : 18, body = rings.map((r, i) => {
+    const R = 92 - i * (W + 3), len = 2 * Math.PI * R, part = Math.min(1, r.pct / 100);
+    return `<g class="s-${r.sport}"><circle class="ring-bg" cx="110" cy="110" r="${R}" stroke-width="${W}"/>
+      ${part ? `<circle class="ring" cx="110" cy="110" r="${R}" stroke-width="${W}" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}" style="--len:${(len * part).toFixed(1)}"/>` : ""}
+      <svg class="ring-ic${part ? " on" : ""}" x="${110 - W * .36}" y="${110 - R - W * .36}" width="${W * .72}" height="${W * .72}" viewBox="0 0 24 24"><use href="#i-${r.sport}"/></svg></g>`; }).join("");
+  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${rings.map(r => `${SPORT_NAME[r.sport]} ${r.pct} Prozent`).join(", ")}">${body}</svg>`;
+}
+// open arc with a colour run and a dot, no scale
+function arcSvg(value, min, max, text) {
+  const a = -130 + 260 * (Math.max(min, Math.min(max, value)) - min) / (max - min), pt = d => { const t = (d - 90) * Math.PI / 180; return `${(110 + 88 * Math.cos(t)).toFixed(1)} ${(110 + 88 * Math.sin(t)).toFixed(1)}`; };
+  // short pieces, each a bit further along the colours: an SVG gradient cannot follow a curve
+  const stops = [[0, "--g-tired"], [.32, "--g-build"], [.58, "--g-even"], [.8, "--g-fresh"], [1, "--g-fresh"]], N = 52;
+  const color = t => { const k = Math.max(1, stops.findIndex(s => t <= s[0])), [a0, c0] = stops[k - 1], [a1, c1] = stops[k]; return `color-mix(in oklab, var(${c1}) ${Math.round((t - a0) / (a1 - a0) * 100)}%, var(${c0}))`; };
+  const parts = Array.from({ length: N }, (_, i) => `<path class="arc${i === 0 || i === N - 1 ? " end" : ""}" style="stroke:${color(i / (N - 1))}" d="M${pt(-130 + 260 * i / N)}A88 88 0 0 1 ${pt(-130 + 260 * (i + 1) / N + (i < N - 1 ? .6 : 0))}"/>`);
+  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="Form ${text}">${parts[0] + parts[N - 1] + parts.slice(1, -1).join("")}
+    <g class="arc-dot" style="--a:${a.toFixed(1)}deg"><circle cx="110" cy="22" r="13"/></g><text x="110" y="112">${text}</text></svg>`;
+}
+const SPORT_NAME = { run: "Laufen", bike: "Rad", swim: "Schwimmen", strength: "Kraft" };
+const FORM_WORD = { fresh: "Frisch", balanced: "Ausgeglichen", building: "Im Aufbau", overload: "Stark ermüdet" };
+const FORM_SUB = { fresh: "Gut erholt, bereit für ein Rennen", balanced: "Belastung und Erholung passen", building: "Normal in harten Wochen", overload: "Plan bald Erholung ein" };
+let gaugesKey = "";
+function renderGauges(h) {
+  const key = JSON.stringify(h);
+  if (key === gaugesKey) return;                      // same numbers: do not swing the needles again
+  gaugesKey = key;
+  const w = h.week, f = h.form, trained = h.days.filter(d => d.level).length;
+  const card = (title, body, big, sub) => `<div class="panel gauge-card"><h3>${title}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div></div>`;
+  $("#gauges").innerHTML = card("Wochenvolumen", ringsSvg(w.rings), `${w.pct} %`, `${de(w.done_h)} von ${de(w.total_h)} h`)
+    + (f ? card("Form", arcSvg(f.value, -40, 30, signed(f.value)), FORM_WORD[f.state], FORM_SUB[f.state]) : "")
+    + `<div class="panel gauge-card cal-card"><h3>Letzte 12 Wochen</h3><div class="cal" role="img" aria-label="${trained} Trainingstage in den letzten 12 Wochen">
+        ${["Mo", "", "Mi", "", "Fr", "", "So"].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${d.min ? `${d.min} min` : "Pause"}"></i>`).join("")}</div>
+        <div class="g-value"><b>${trained}</b><span class="muted">Trainingstage</span></div></div>`;
 }
 function renderToday(s) {
   const t = s.today, g = s.goal, rest = t.kind === "rest", det = t.detail || {};
@@ -360,20 +396,30 @@ async function resetOverride(date) {
 $("#dayModalClose").onclick = () => $("#dayModal").classList.add("hidden");
 $("#dayModal").onclick = e => { if (e.target.id === "dayModal") $("#dayModal").classList.add("hidden"); };
 document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#dayModal").classList.add("hidden"); if (!$("#detailModal").classList.contains("hidden")) $("#modalClose").onclick(); } });
+$$(".modal").forEach(m => {
+  let back = null;
+  new MutationObserver(() => {
+    const open = !m.classList.contains("hidden");
+    if (open === !!back) return;
+    $$("main, .top").forEach(x => { x.inert = open; });
+    if (!open) { back(); back = null; return; }
+    const from = document.activeElement, call = from?.closest("[onclick]")?.getAttribute("onclick");
+    back = () => { const el = from?.isConnected ? from : [...document.querySelectorAll("[onclick]")].find(x => x.getAttribute("onclick") === call); el?.focus({ preventScroll: true }); };
+    m.querySelector(".modal-close").focus();
+  }).observe(m, { attributes: true, attributeFilter: ["class"] });
+});
 document.addEventListener("click", e => $$("details.menu[open]").forEach(m => { if (!m.contains(e.target)) m.open = false; }));
 
 // ---------- stats + activities ----------
 const stat = (k, v, sub = "", icon = "") => `<div class="stat"><div class="k">${icon}${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
 const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + de(Math.abs(n));
-function renderCards(s, f) {
+function renderCards(s) {
   const cards = [
     stat("Pro Woche", `${de(s.weekly_hours)} <small>h</small>`, `${de(s.weekly_km)} km Laufen und Rad`),
     stat("Laufen", `${de(s.run.km)} <small>km</small>`, `${s.run.count}×, längster ${de(s.run.longest_km)} km`, sportIcon("run")),
     stat("Rad", `${de(s.bike.km)} <small>km</small>`, `${s.bike.count}×, längste ${de(s.bike.longest_km)} km`, sportIcon("bike")),
   ];
   if (s.swim.count) cards.push(stat("Schwimmen", `${de((s.swim.meters / 1000).toFixed(1))} <small>km</small>`, `${s.swim.count}×`, sportIcon("swim")));
-  if (f && f.available) cards.push(`<button class="stat" onclick="document.querySelector('.tabs [data-tab=analyse]').click()">
-      <div class="k">Form</div><div class="v">${signed(f.form)}</div><div class="s">${f.message}</div></button>`);
   $("#statCards").innerHTML = cards.join("");
 }
 
@@ -397,7 +443,7 @@ function renderActs() {
   const tb = $("#actTable tbody");
   tb.innerHTML = list.length ? list.map(a => `<tr onclick="openDetail(${a.id})">
     <td>${fmtDateShort(a.start_time)}<span class="wide">${String(a.start_time).slice(0, 4)}</span></td>
-    <td><span class="act-name" title="${TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport] || a.sport}">${sportIcon(a.sport)}<span>${esc(a.name) || TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport]}</span></span></td>
+    <td><button class="act-name" title="${TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport] || a.sport}">${sportIcon(a.sport)}<span>${esc(a.name) || TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport]}</span></button></td>
     <td class="num">${a.distance_m > 50 ? de((a.distance_m / 1000).toFixed(1)) : ""}</td>
     <td class="num">${fmtHMS(a.duration_s)}</td>
     <td class="num wide">${effortStr(a)}</td>
@@ -420,7 +466,7 @@ async function loadAnalyse() {
   if (view === "overview") return renderOverview(await api("/api/overview"));
   try { await needChart(); } catch (e) { toast(e.message); return; }
   const get = (...urls) => Promise.all(urls.map(u => api(u)));
-  if (view === "run") { const [r] = await get("/api/run-analysis"); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
+  if (view === "run") { const [r] = await get("/api/run-analysis"); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
   else if (view === "bike") { const [b, c] = await get("/api/bike", "/api/power-curve"); renderBike(b); renderCurve(c); }
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
@@ -428,14 +474,14 @@ async function loadAnalyse() {
   } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
 }
 function showAna(v) { $(`#anaView [data-v=${v}]`).click(); scrollTo({ top: 0 }); }
-const DIR = { up: ["▲", "besser"], down: ["▼", "schlechter"], flat: ["●", "gleich"] };
+const DIR = { up: "besser", down: "schlechter", flat: "gleich" };
 function renderOverview(o) {
   $("#ovCards").innerHTML = o.cards.map(c => `<button class="ov-card" onclick="showAna('${c.view}')"><span class="ov-k">${c.title}</span>
-      <span class="ov-h ${c.dir}"><i role="img" aria-label="${DIR[c.dir][1]}">${DIR[c.dir][0]}</i>${c.head}</span><span class="ov-t">${c.text}</span></button>`).join("")
+      <span class="ov-h ${c.dir}"><i role="img" aria-label="${DIR[c.dir]}">${ic("arrow")}</i>${c.head}</span><span class="ov-t">${c.text}</span></button>`).join("")
     || `<div class="panel"><p class="muted">Noch nicht genug Daten. Nach ein paar Wochen Training steht hier, was besser und was schlechter wird.</p></div>`;
   $("#ovFocus").innerHTML = o.focus ? `<div class="panel ov-focus"><h3>Worauf du achten kannst</h3><p>${o.focus}</p></div>` : "";
-  const r = o.race;
-  $("#ovRace").innerHTML = r.available ? `<div class="panel"><h3>${esc(r.name)}, noch ${r.weeks} Wochen</h3><div class="ov-race">${r.items.map(i => `<div><span class="muted">${i.k}</span><b>${i.v}</b><span class="muted">${i.s}</span></div>`).join("")}</div></div>` : "";
+  $("#ovFigures").innerHTML = o.figures.map(f => stat(f.k, f.v, f.s)).join("");
+  $("#ovFigures").classList.toggle("hidden", !o.figures.length);
 }
 segInit("#anaView", "v", v => { anaView = v; $(`#anaView [data-v=${v}]`).scrollIntoView({ block: "nearest", inline: "center" }); loadAnalyse(); });
 $("#loadWeatherBtn").onclick = async () => {
@@ -563,8 +609,61 @@ function renderFormChart(f) {
     return new Chart($(id), { type: "line", plugins, data: { labels: f.labels.map(fmtDateShort), datasets: [{ label: name, data, borderColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: color }] },
       options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${name}: ${de(c.parsed.y)}` } } }, scales: sc2 } }); };
   formChart = line("#formChart", f.tsb, css("--sc-ink"), "Form", { grid: { display: false }, suggestedMin: -30, suggestedMax: 15 }, [formBands]);
-  fitChart = line("#fitChart", f.ctl, SPORT_COLOR.run, "Fitness", { beginAtZero: true });
+  const two = (label, data, color) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5 });
+  const sc3 = lineScales(10); sc3.y.beginAtZero = true;
+  fitChart = new Chart($("#fitChart"), { type: "line", data: { labels: f.labels.map(fmtDateShort), datasets: [two("Fitness (42 Tage)", f.ctl, SPORT_COLOR.run), two("Ermüdung (7 Tage)", f.atl, css("--fatigue"))] },
+    options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${de(c.parsed.y)}` } } }, scales: sc3 } });
   $("#formLegend").innerHTML = FORM_EXPLAIN;
+}
+let vo2Chart, vo2Data, vo2Months = 12;
+segInit("#vo2Range", "m", m => { vo2Months = +m; renderVo2(vo2Data); });
+const dayNo = iso => Math.round(Date.parse(iso + "T00:00Z") / 864e5), dayIso = n => new Date(n * 864e5).toISOString().slice(0, 10);
+const goalLine = { id: "goalLine", afterDatasetsDraw({ ctx, chartArea: a, scales: { y } }, _, o) {
+  if (!o.value) return;
+  const py = y.getPixelForValue(o.value);
+  ctx.save(); ctx.strokeStyle = ctx.fillStyle = css("--accent-text"); ctx.lineWidth = 1.5; ctx.setLineDash([6, 5]);
+  ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke();
+  ctx.font = "600 12px Archivo, system-ui, sans-serif"; ctx.textBaseline = "bottom"; ctx.fillText(o.text, a.left + 4, py - 4); ctx.restore();
+} };
+function renderVo2(v) {
+  vo2Data = v; vo2Chart?.destroy(); vo2Chart = null;
+  $("#vo2Chart").parentElement.classList.toggle("hidden", !v.available); $("#vo2Range").classList.toggle("hidden", !v.available);
+  if (!v.available) { $("#vo2Stats").innerHTML = ""; $("#vo2Note").innerHTML = `<p class="muted">Garmin hat noch keinen Wert geliefert. Er kommt nach ein paar Läufen mit Puls und GPS.</p>`; return; }
+  const today = dayNo(new Date().toISOString().slice(0, 10)), g = v.goal, one = x => de(x.toFixed(1));
+  let from = vo2Months ? today - Math.round(vo2Months * 30.44) : dayNo(v.points[0][0]);
+  const pts = v.points.map(([d, y]) => ({ x: dayNo(d), y })).filter(p => p.x >= from);
+  const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
+  $("#vo2Stats").innerHTML = st("Aktuell", one(v.now), fmtDate(v.date)) + st("Höchster Wert in 12 Monaten", one(v.best.value), fmtDate(v.best.date))
+    + (v.year_ago ? st("Vor einem Jahr", one(v.year_ago), `heute ${signed(+(v.now - v.year_ago).toFixed(1))}`) : "") + (g ? st(`Nötig für ${g.time}`, one(g.needs), v.now >= g.needs ? "erreicht" : `es fehlen ${one(g.needs - v.now)}`) : "");
+  const col = SPORT_COLOR.run, sc = lineScales(), ys = pts.map(p => p.y).concat(g ? [g.needs] : []);
+  Object.assign(sc.y, { min: 2 * Math.floor((Math.min(...ys) - .5) / 2), max: 2 * Math.ceil((Math.max(...ys) + .5) / 2) }); sc.y.ticks = { ...AX, stepSize: 2, precision: 0 };
+  const span = today - from, step = span < 250 ? 1 : span < 500 ? 2 : span < 1100 ? 4 : 12;
+  sc.x = { type: "linear", min: from, max: today + 2, grid: { display: false }, border: NOBORDER, ticks: { ...AX, maxRotation: 0, autoSkip: false, callback: n => { const d = dayIso(n); return `${d.slice(5, 7)}/${d.slice(2, 4)}`; } },
+    afterBuildTicks: ax => { const t = [], d = new Date(dayIso(from) + "T00:00Z"); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1); while (d.getUTCMonth() % step) d.setUTCMonth(d.getUTCMonth() + 1);
+      for (; dayNo(d.toISOString().slice(0, 10)) <= today; d.setUTCMonth(d.getUTCMonth() + step)) t.push({ value: dayNo(d.toISOString().slice(0, 10)) }); ax.ticks = t; } };
+  const fill = ({ chart: { ctx, chartArea: a } }) => { if (!a) return "transparent"; const h = ctx.createLinearGradient(0, a.top, 0, a.bottom); h.addColorStop(0, col + "40"); h.addColorStop(1, col + "00"); return h; };
+  vo2Chart = new Chart($("#vo2Chart"), { type: "line", plugins: [goalLine],
+    data: { datasets: [{ data: pts, borderColor: col, backgroundColor: fill, fill: "start", borderWidth: 2.5, cubicInterpolationMode: "monotone", pointRadius: pts.length > 160 ? 0 : 3, pointHoverRadius: 6, pointBackgroundColor: col }] },
+    options: { interaction: { intersect: false, mode: "nearest", axis: "x" }, scales: sc, plugins: { legend: { display: false }, goalLine: g ? { value: g.needs, text: `${one(g.needs)} für ${g.time}` } : {},
+      tooltip: { displayColors: false, callbacks: { title: c => fmtDate(dayIso(c[0].parsed.x)), label: c => `VO₂max ${one(c.parsed.y)}` } } } } });
+  $("#vo2Note").innerHTML = `<p class="muted">Alle Werte kommen direkt von Garmin.</p>`;
+}
+let roadChart;
+function renderRoad(r) {
+  roadChart?.destroy(); roadChart = null;
+  $("#roadPanel").classList.toggle("hidden", !r.available);
+  if (!r.available) return;
+  $("#roadTitle").textContent = `Dein Weg zum ${r.name}`;
+  const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
+  $("#roadStats").innerHTML = st("Kilometer pro Woche", `${r.avg} km`, "Schnitt der letzten 4 Wochen") + st("Längster Lauf", `${r.longest} km`, "in den letzten 6 Wochen")
+    + (r.peak_km ? st("Höchste Woche im Plan", `${r.peak_km} km`, "so weit geht es noch hoch") + st("Längster Lauf im Plan", `${r.peak_long} km`, "vor dem Rennen") : "");
+  const run = SPORT_COLOR.run, w = r.weeks, gap = css("--panel");
+  const ds = (label, data, color) => ({ label, data, backgroundColor: color, stack: "w", borderColor: gap, borderWidth: { top: 2 }, borderRadius: 4, maxBarThickness: 34 });
+  const sc = lineScales(10); sc.x.stacked = sc.y.stacked = true; sc.y.beginAtZero = true;
+  roadChart = new Chart($("#roadChart"), { type: "bar", data: { labels: w.map(x => x.race ? "Rennen" : fmtDateShort(x.date)),
+      datasets: [ds("Longrun", w.map(x => x.long), run), ds("Weitere Läufe", w.map(x => +(x.done - x.long).toFixed(1)), run + "80"), ds("Geplant", w.map(x => x.open), css("--track"))] },
+    options: { interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { align: "start" }, tooltip: { filter: c => c.parsed.y > 0,
+      callbacks: { title: c => w[c[0].dataIndex].race ? "Rennwoche" : `Woche ab ${c[0].label}`, label: c => `${c.dataset.label}: ${de(c.parsed.y)} km${c.datasetIndex === 2 && w[c.dataIndex].plan_long ? `, längster Lauf ${w[c.dataIndex].plan_long} km` : ""}` } } } } });
 }
 function renderPace(e) {
   effChart?.destroy(); effChart = null;
@@ -623,19 +722,11 @@ function renderPredictions(p) {
   }
   if (p.form_trend && p.form_trend.available)
     html += `<p class="muted" style="margin-top:10px">Ø Tempo der letzten 4 Wochen: ${p.form_trend.recent_pace} /km, davor ${p.form_trend.prev_pace} /km.</p>`;
-  if (v) html += `<h3 style="margin:26px 0 4px">VO₂max ${de(v.value)}${v.delta_year == null ? "" : ` <span class="muted" style="font-weight:400">${v.delta_year === 0 ? "wie vor einem Jahr" : `${signed(v.delta_year)} gegenüber dem Vorjahr`}</span>`}</h3>
-      ${v.perf_vdot && v.perf_vdot < v.value - 1.5 ? `<p class="muted">Deine Bestzeiten entsprechen einem Wert von ${de(v.perf_vdot)}.</p>` : ""}
-      <div class="chart-box" style="margin-top:10px"><canvas id="vo2Chart"></canvas></div>`;
   if (t && t.available) html += `<details class="explain"><summary>Triathlon-Zeiten</summary><table style="margin-top:8px"><thead><tr><th>Distanz</th><th class="num">Gesamt</th><th class="num wide">Schwimmen</th><th class="num wide">Rad</th><th class="num wide">Lauf</th></tr></thead><tbody>
       ${t.predictions.map(x => { const L = x.legs, miss = x.missing && x.missing.length;
         return `<tr><td>${x.label}</td><td class="num">${miss ? `<span class="muted">fehlt: ${x.missing.join(", ")}</span>` : `<b>${fmtHMS(x.total_s)}</b>`}</td><td class="num wide">${L.swim ? fmtHMS(L.swim) : ""}</td><td class="num wide">${L.bike ? fmtHMS(L.bike) : ""}</td><td class="num wide">${L.run ? fmtHMS(L.run) : ""}</td></tr>`; }).join("")}</tbody></table>
       <p class="muted" style="margin-top:8px">${[t.missing_note, t.note].filter(Boolean).join(" ")}</p></details>`;
   box.innerHTML = html;
-  window._vo2Chart?.destroy();
-  if (v && v.trend.values.length > 1) {
-    window._vo2Chart = simpleLine("vo2Chart", v.trend.labels, v.trend.values, SPORT_COLOR.run);
-    window._vo2Chart.data.datasets[0].pointRadius = 0; window._vo2Chart.options.scales.y.ticks.precision = 0; window._vo2Chart.update();
-  }
 }
 function renderBests(bests) {
   $("#bestsBox").innerHTML = bests.length ? bests.map(b => `<button class="row" onclick="openDetail(${b.id})"><span class="grow">${b.label}<br><span class="muted">${fmtDate(b.date)}, ${b.detail.replace(" (beste Teilstrecke)", "")}</span></span>
@@ -719,10 +810,12 @@ $("#loadRoutesBtn").onclick = async () => {
 };
 
 // ---------- activity detail ----------
+let detailId = null;                                   // the open activity; late answers for another one are dropped
 async function openDetail(id) {
-  detailCharts.forEach(c => c.destroy()); detailCharts = [];
-  const [d, series] = await Promise.all([api(`/api/activity/${id}`), api(`/api/activity/${id}/series`).catch(() => ({ available: false }))]);
-  if (d.error) return;
+  detailCharts.forEach(c => c.destroy()); detailCharts = []; detailId = id;
+  const d = await api(`/api/activity/${id}`).catch(e => ({ error: e.message }));
+  if (detailId !== id) return;
+  if (d.error) { toast("Die Aktivität ließ sich nicht laden. Versuch es noch einmal."); return; }
   const big = [[d.distance_km ? `${de(d.distance_km)} km` : "", "Distanz"], [fmtHMS(d.duration_s), "Zeit"], [d.pace ? de(d.pace) : "", "Tempo"]]
     .filter(x => x[0]).map(([v, k]) => `<div><b>${v}</b><span>${k}</span></div>`).join("");
   const cells = xs => `<div class="metric-grid">${xs.map(([k, v]) => `<div class="metric-cell"><span>${k}</span><b>${v}</b></div>`).join("")}</div>`;
@@ -731,27 +824,29 @@ async function openDetail(id) {
     return tot ? `<h3>${label}</h3>${z.map((s, i) => `<div class="zone-row"><span>Zone ${i + 1}</span>
       <span class="zone-track"><span class="zone-fill" style="width:${(s / tot * 100).toFixed(0)}%;background:${ZC[i]}"></span></span><span class="num">${s ? fmtHMS(s) : ""}</span></div>`).join("")}` : "";
   };
-  let legs = "";
-  if (d.sport === "multi") {   // triathlon → per-discipline breakdown
-    try {
-      const lg = await api(`/api/activity/${id}/legs`);
-      if (lg.legs && lg.legs.length) legs = `<h3>Disziplinen</h3><table><tbody>${lg.legs.map(l => `<tr><td><span class="act-name">${sportIcon(l.sport)}${l.label}</span></td>
-        <td class="num">${l.distance_km != null ? de(l.distance_km) + " km" : ""}</td><td class="num"><b>${fmtHMS(l.duration_s)}</b></td><td class="num wide">${l.pace || ""}</td><td class="num wide">${l.avg_hr ? l.avg_hr + " bpm" : ""}</td></tr>`).join("")}</tbody></table>`;
-    } catch (e) { /* legs unavailable */ }
-  }
-  const hasSeries = series && series.available && series.distance_km && series.distance_km.length > 3;
   const chart = (cid, t) => `<div class="chart-cap">${t}</div><div class="chart-box"><canvas id="${cid}"></canvas></div>`;
   const splits = Object.entries(d.fastest_splits);
   $("#detailContent").innerHTML = `<div class="muted">${[fmtDate(d.date), TYPE_LABEL[d.sub_type] || SPORT_LABEL[d.sport], d.location].filter(Boolean).map(esc).join(", ")}${d.is_pr ? ", persönliche Bestleistung" : ""}</div>
     <h2>${esc(d.name || SPORT_LABEL[d.sport])}</h2>
-    <div class="detail-big">${big}</div>${legs}
-    ${hasSeries ? `<h3>Verlauf</h3>${chart("scPace", d.sport === "bike" ? "Geschwindigkeit" : "Tempo")}${chart("scHr", "Puls")}${series.power ? chart("scPw", "Leistung") : ""}${series.elevation ? chart("scEl", "Höhe") : ""}` : ""}
+    <div class="detail-big">${big}</div><div id="detailLegs"></div>
+    <div id="detailSeries" class="${d.distance_km ? "waiting" : ""}">${d.distance_km ? `<h3>Verlauf</h3><p class="muted" role="status">Verlauf wird von Garmin geladen …</p>` : ""}</div>
     ${zones(d.hr_zones, "Pulszonen")}${d.has_power_zones ? zones(d.power_zones, "Leistungszonen") : ""}
     ${splits.length ? `<h3>Schnellste Abschnitte</h3>${cells(splits)}` : ""}
     ${d.metrics.length ? `<h3>Alle Werte</h3>${cells(d.metrics.map(m => [m.label, `${de(m.value)}${m.unit ? " " + m.unit : ""}`]))}` : ""}`;
   $("#detailModal").classList.remove("hidden");
   $("#detailModal").scrollTop = 0; $("#detailModal .modal-card").scrollTop = 0;
-  if (hasSeries) needChart().then(() => drawSeriesCharts(d, series)).catch(e => toast(e.message));
+  // the window is open at once; curves and the parts of a triathlon may have to come from Garmin first
+  if (d.sport === "multi") api(`/api/activity/${id}/legs`).then(lg => {
+    if (detailId === id && lg.legs?.length) $("#detailLegs").innerHTML = `<h3>Disziplinen</h3><table><tbody>${lg.legs.map(l => `<tr><td><span class="act-name">${sportIcon(l.sport)}${l.label}</span></td>
+        <td class="num">${l.distance_km != null ? de(l.distance_km) + " km" : ""}</td><td class="num"><b>${fmtHMS(l.duration_s)}</b></td><td class="num wide">${l.pace || ""}</td><td class="num wide">${l.avg_hr ? l.avg_hr + " bpm" : ""}</td></tr>`).join("")}</tbody></table>`;
+  }).catch(() => {});
+  if (!d.distance_km) return;
+  const series = await api(`/api/activity/${id}/series`).catch(() => null);
+  if (detailId !== id) return;
+  const box = $("#detailSeries"), ok = series?.available && series.distance_km?.length > 3;
+  box.classList.remove("waiting");
+  box.innerHTML = ok ? `<h3>Verlauf</h3>${chart("scPace", d.sport === "bike" ? "Geschwindigkeit" : "Tempo")}${chart("scHr", "Puls")}${series.power ? chart("scPw", "Leistung") : ""}${series.elevation ? chart("scEl", "Höhe") : ""}` : "";
+  if (ok) needChart().then(() => { if (detailId === id) drawSeriesCharts(d, series); }).catch(e => toast(e.message));
 }
 function drawSeriesCharts(d, s) {
   const mk = (cid, data, color, label, y = {}) => {
@@ -774,7 +869,7 @@ function drawSeriesCharts(d, s) {
   if (s.power) mk("scPw", s.power, SPORT_COLOR.strength, c => c.parsed.y + " W");
   if (s.elevation) mk("scEl", s.elevation, css("--muted"), c => Math.round(c.parsed.y) + " m");
 }
-$("#modalClose").onclick = () => { $("#detailModal").classList.add("hidden"); detailCharts.forEach(c => c.destroy()); detailCharts = []; };
+$("#modalClose").onclick = () => { detailId = null; $("#detailModal").classList.add("hidden"); detailCharts.forEach(c => c.destroy()); detailCharts = []; };
 $("#detailModal").onclick = e => { if (e.target.id === "detailModal") $("#modalClose").onclick(); };
 
 // ---------- login / sync ----------
@@ -966,8 +1061,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=41" alt="" /><img class="night" src="/static/loco-dark.svg?v=41" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=41" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=49" alt="" /><img class="night" src="/static/loco-dark.svg?v=49" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=49" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {

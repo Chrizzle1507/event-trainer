@@ -190,9 +190,38 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
             db.set_setting("garmin_ftp", int(val))
     except Exception:  # noqa: BLE001
         pass
+    try:
+        sync_vo2max(api)
+    except Exception:  # noqa: BLE001 (nice to have, the activities are in)
+        pass
     runs = sum(1 for r in rows if r["sport"] == "run")
     bikes = sum(1 for r in rows if r["sport"] == "bike")
     return {"status": "ok", "fetched": n, "runs": runs, "bikes": bikes, **span}
+
+
+def sync_vo2max(api: Garmin | None = None) -> int:
+    """Garmin's exact VO2max values. The first call loads the whole history, later ones only
+    the last weeks (Garmin still corrects recent days)."""
+    api = api or _client_from_token()
+    have = db.get_vo2max()
+    if have:
+        start = dt.date.fromisoformat(have[-1][0]) - dt.timedelta(days=21)
+    else:
+        first = min((a["start_time"][:10] for a in db.get_activities("run") if a.get("start_time")), default=None)
+        if not first:
+            return 0
+        start = dt.date.fromisoformat(first)
+    rows, today = [], dt.date.today()
+    while start <= today:
+        end = min(today, start + dt.timedelta(days=360))
+        for x in api.connectapi(f"{api.garmin_connect_metrics_url}/{start}/{end}") or []:
+            for key, sport in (("generic", "run"), ("cycling", "bike")):
+                v = x.get(key) or {}
+                if value := v.get("vo2MaxPreciseValue") or v.get("vo2MaxValue"):
+                    rows.append((v["calendarDate"], sport, float(value)))
+        start = end + dt.timedelta(days=1)
+    db.set_vo2max(rows)
+    return len(rows)
 
 
 def _fetch_all(api: Garmin, batch: int = 100, hard_cap: int = 10000) -> list[dict[str, Any]]:
