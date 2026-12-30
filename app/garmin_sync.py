@@ -15,6 +15,7 @@ from typing import Any
 from garminconnect import Garmin
 
 from . import db
+from .i18n import tr
 
 TOKEN_DIR = Path(__file__).resolve().parent.parent / "data" / ".garmin_token"
 
@@ -117,7 +118,7 @@ def resume_mfa(mfa_code: str) -> dict[str, Any]:
     api: Garmin = _pending_mfa.get("api")
     state = _pending_mfa.get("state")
     if not api or not state:
-        raise RuntimeError("Kein ausstehender MFA-Login. Bitte erneut anmelden.")
+        raise RuntimeError(tr("No login is waiting for a code. Please sign in again."))
     api.resume_login(state, mfa_code)
     _persist(api)
     _pending_mfa.clear()
@@ -161,7 +162,7 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
     (with a few days' overlap as safety — upsert is idempotent, so re-seen
     activities are harmless). Falls back to `days` if there is no prior sync."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet. Bitte zuerst mit Garmin verbinden.")
+        raise RuntimeError(tr("Not signed in. Please connect to Garmin first."))
     api = _client_from_token()
 
     if since_last:
@@ -177,7 +178,7 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
         span = {"from": start.isoformat(), "to": end.isoformat()}
     else:
         raw = _fetch_all(api)
-        span = {"from": "Anfang", "to": dt.date.today().isoformat()}
+        span = {"from": "start", "to": dt.date.today().isoformat()}
 
     rows = [_normalise(a) for a in raw if a.get("activityId")]
     n = db.upsert_activities(rows)
@@ -255,7 +256,7 @@ def _route_candidates(sport: str, days: int) -> list[dict[str, Any]]:
 def sync_routes(sport: str = "all", days: int = 730, limit: int = 150) -> dict[str, Any]:
     """Lazily fetch GPS polylines for activities that don't have one cached yet."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet. Bitte zuerst mit Garmin verbinden.")
+        raise RuntimeError(tr("Not signed in. Please connect to Garmin first."))
     api = _client_from_token()
     candidates = _route_candidates(sport, days)
     batch = candidates[:limit]
@@ -355,7 +356,7 @@ def sync_weather(sport: str = "all", days: int = 730, limit: int = 150) -> dict[
     """Fetch per-activity weather (temperature, humidity) from Garmin. Garmin's
     activity-weather endpoint returns °F, converted to °C here."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet. Bitte zuerst mit Garmin verbinden.")
+        raise RuntimeError(tr("Not signed in. Please connect to Garmin first."))
     api = _client_from_token()
     cands = _weather_candidates(sport, days)
     batch = cands[:limit]
@@ -446,12 +447,12 @@ def _steps_for_run(session: dict, paces: dict) -> list:
     # easy / recovery / long → one steady step at the right pace
     if kind in ("easy", "recovery", "long"):
         km = _mid_num(det.get("dist", "")) or (15 if kind == "long" else 8)
-        return [paced(create_distance_interval_step(km * 1000, 1), MP if kind == "long" and "MT" in title else E)]
+        return [paced(create_distance_interval_step(km * 1000, 1), MP if kind == "long" and ("at MP" in title or "MP blocks" in title) else E)]
 
     # quality → warmup + main set + cooldown
     steps = [create_warmup_step(15 * 60, 1)]
     order = 2
-    interval_type = any(w in title for w in ("Intervall", "VO₂", "Yasso", "Mile", "800", "400", "1000")) \
+    interval_type = any(w in title for w in ("nterval", "VO₂", "Yasso", "Mile", "800", "400", "1000")) \
         or "000 m" in text
     ppace = I if interval_type else T
     pm = _re.search(r"\((\d:\d\d)\s*/km\)", text) or _re.search(r"@\s*(\d:\d\d)", text)
@@ -462,7 +463,7 @@ def _steps_for_run(session: dict, paces: dict) -> list:
         n, val, unit = int(rep.group(1)), int(rep.group(2)), rep.group(3)
         work = create_distance_interval_step(val, 1) if unit == "m" else create_interval_step(val * 60, 1)
         paced(work, ppace)
-        recm = _re.search(r"(\d+)(?:[–\-]\d+)?\s*min\s*Trab", text)
+        recm = _re.search(r"(\d+)(?:[–\-]\d+)?\s*min\s*jog", text)
         rec_s = int(recm.group(1)) * 60 if recm else 120
         steps.append(create_repeat_group(n, [work, create_recovery_step(rec_s, 2)], order))
     else:
@@ -504,14 +505,14 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
             step.targetValueOne, step.targetValueTwo = watts[i]
         return step
 
-    wu = _re.search(r"(\d+)\s*min ein", text)
+    wu = _re.search(r"(\d+)\s*min warm-up", text)
     steps = [create_warmup_step((int(wu.group(1)) if wu else 15) * 60, 1)]
     m30 = _re.search(r"(\d+)×(\d+)×\((\d+) s[^/]*/\s*(\d+) s", text)            # sets×reps×(work/rest s)
-    mou = _re.search(r"(\d+)×(\d+) min \((\d+) min über.*?/\s*(\d+) min unter", text)   # over-unders
+    mou = _re.search(r"(\d+)×(\d+) min \((\d+) min over.*?/\s*(\d+) min under", text)   # over-unders
     mrep = _re.search(r"(\d+)×(\d+) min", text)                                 # N×M min
     # cadence + sprints + sweetspot: three blocks in one session, each with its own rest
-    mcad = _re.search(r"(\d+)×(\d+) min TF .*?\((\d+) min locker\).*?(\d+)×(\d+) s Antritte.*?\((\d+) s locker\)"
-                      r".*?(\d+)×(\d+) min Sweetspot.*?\((\d+) min locker\)", text)
+    mcad = _re.search(r"(\d+)×(\d+) min cadence .*?\((\d+) min easy\).*?(\d+)×(\d+) s sprints.*?\((\d+) s easy\)"
+                      r".*?(\d+)×(\d+) min sweet spot.*?\((\d+) min easy\)", text)
     if mcad:
         n1, m1, r1, n2, s2, r2, n3, m3, r3 = (int(x) for x in mcad.groups())
         steps += [
@@ -522,7 +523,7 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
         return steps
     if m30:
         sets, reps, ws, rs = (int(x) for x in m30.groups())
-        sr = _re.search(r"(\d+) min zw", text)
+        sr = _re.search(r"(\d+) min between", text)
         inner = create_repeat_group(reps, [w_target(create_interval_step(ws, 1)),
                                            create_recovery_step(rs, 2)], 1)
         steps.append(create_repeat_group(sets, [inner, create_recovery_step((int(sr.group(1)) if sr else 5) * 60, 2)], 2))
@@ -534,7 +535,7 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
         steps.append(create_repeat_group(n, [inner, create_recovery_step(3 * 60, 2)], 2))
     elif mrep:
         n, mm = int(mrep.group(1)), int(mrep.group(2))
-        rec = _re.search(r"\((\d+) min locker\)", text)
+        rec = _re.search(r"\((\d+) min easy\)", text)
         steps.append(create_repeat_group(n, [w_target(create_interval_step(mm * 60, 1)),
                                              create_recovery_step((int(rec.group(1)) if rec else 5) * 60, 2)], 2))
     else:   # unknown structure → classic sweetspot block
@@ -583,7 +584,7 @@ def push_workout(session: dict, date_str: str, paces: dict | None, ftp: int | No
     schedule it on `date_str` (YYYY-MM-DD). Run & bike only. Re-sending a day
     REPLACES the workout sent before (no duplicates in the Garmin calendar)."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet.")
+        raise RuntimeError(tr("Not signed in."))
     from garminconnect.workout import RunningWorkout, CyclingWorkout, WorkoutSegment
     sport = session.get("sport")
     name = f"{session.get('title', 'Workout')}"[:60]
@@ -607,7 +608,7 @@ def push_workout(session: dict, date_str: str, paces: dict | None, ftp: int | No
                             workoutSegments=[seg])
         res = api.upload_cycling_workout(wo)
     else:
-        raise ValueError("Nur Lauf- und Rad-Einheiten können an die Uhr gesendet werden.")
+        raise ValueError(tr("Only running and cycling sessions can be sent to the watch."))
     wid = res.get("workoutId") or res.get("workoutIdStr")
     scheduled = False
     if wid and date_str:
@@ -627,7 +628,7 @@ def push_week(days: list[dict], paces: dict | None, ftp: int | None) -> dict[str
     """Mirror a week's remaining run/bike sessions into the Garmin calendar (one
     login). Days that are no longer a run/bike session lose their old workout."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet.")
+        raise RuntimeError(tr("Not signed in."))
     api = _client_from_token()
     pushed = _pushed()
     sent, skipped, removed, errors = [], [], [], []
@@ -650,7 +651,7 @@ def multisport_legs(parent_id: int) -> list[dict[str, Any]]:
     """Fetch the individual legs (swim/bike/run + transitions) of a multisport
     parent activity, with distance/duration/HR per leg."""
     if not has_token():
-        raise RuntimeError("Nicht angemeldet.")
+        raise RuntimeError(tr("Not signed in."))
     api = _client_from_token()
     d = api.get_activity(parent_id)
     meta = d.get("metadataDTO", {}) or {}

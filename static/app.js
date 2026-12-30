@@ -16,10 +16,17 @@ async function api(path, opts = {}) {
   if (!res.ok) { let d = res.statusText; try { d = (await res.json()).detail || d; } catch {} throw new Error(d); }
   return res.status === 204 ? null : res.json();
 }
+// ---------- language ----------
+// The page is written in English. I18N comes with the page and holds the texts of the chosen language:
+// T`Week ${n}` looks up "Week {0}", tx(text) looks up a text that was put together elsewhere.
+const T = (s, ...v) => { const key = s.reduce((a, p, i) => `${a}{${i - 1}}${p}`), text = I18N.texts[key] ?? key; return text.replace(/\{(\d+)\}/g, (_, i) => v[i]); };
+const tx = s => I18N.texts[s] ?? s;
+const num = x => I18N.comma ? String(x).replace(".", ",") : String(x);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const pad = n => String(n).padStart(2, "0");
 function fmtHMS(sec) { if (!sec) return "–"; sec = Math.round(sec); const h = ~~(sec / 3600), m = ~~((sec % 3600) / 60), s = sec % 60; return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`; }
-function fmtDate(s) { if (!s) return ""; const p = String(s).slice(0, 10).split("-"); return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : s; }
-function fmtDateShort(s) { if (!s) return ""; const p = String(s).slice(0, 10).split("-"); return p.length === 3 ? `${p[2]}.${p[1]}.` : s; }
+function fmtDate(s) { if (!s) return ""; const p = String(s).slice(0, 10).split("-"); return p.length === 3 ? `${fmtDateShort(s)}${I18N.lang === "de" ? "" : " "}${p[0]}` : s; }
+function fmtDateShort(s) { if (!s) return ""; const p = String(s).slice(0, 10).split("-"); return p.length < 3 ? s : I18N.lang === "de" ? `${p[2]}.${p[1]}.` : `${+p[2]} ${MONTHS[p[1] - 1]}`; }
 function parseHMS(str) { if (!str) return null; const p = str.split(":").map(Number); if (p.some(isNaN)) return null; while (p.length < 3) p.unshift(0); return p[0] * 3600 + p[1] * 60 + p[2]; }
 function paceSecPerKm(a) { const km = (a.distance_m || 0) / 1000, d = a.duration_s || 0; return (km < .1 || !d) ? null : d / km; }
 function paceStr(a) {
@@ -34,21 +41,20 @@ function fmtPaceS(s) { return `${~~(s / 60)}:${pad(Math.round(s % 60))}`; }
 
 // ---------- shared bits ----------
 const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const SPORT_LABEL = { run: "Laufen", bike: "Rad", swim: "Schwimmen", strength: "Kraft", hike: "Wandern", multi: "Multisport", tri: "Triathlon", other: "Sonstiges" };
+const SPORT_LABEL = { run: T`Running`, bike: T`Cycling`, swim: T`Swimming`, strength: T`Strength`, hike: T`Hiking`, multi: "Multisport", tri: "Triathlon", other: T`Other` };
 // colours live in style.css and change with the theme, so they are read when they are needed
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const SPORT_COLOR = {};
 ["run", "bike", "swim", "strength", "hike", "multi", "other"].forEach(k => Object.defineProperty(SPORT_COLOR, k, { enumerable: true, get: () => css("--" + k) }));
 // Garmin activity type → readable label (Yoga etc. are stored as sport "other")
-const TYPE_LABEL = { yoga: "Yoga", hiit: "HIIT", strength_training: "Kraft", indoor_cardio: "Cardio", elliptical: "Crosstrainer",
-  fitness_equipment: "Fitness", cross_country_skiing_ws: "Langlauf", badminton: "Badminton", hiking: "Wandern" };
+const TYPE_LABEL = { yoga: "Yoga", hiit: "HIIT", strength_training: T`Strength`, indoor_cardio: "Cardio", elliptical: T`Elliptical`,
+  fitness_equipment: "Fitness", cross_country_skiing_ws: T`Cross-country skiing`, badminton: "Badminton", hiking: T`Hiking` };
 const sportIcon = (sp, kind) => { const k = kind === "rest" ? "rest" : (SPORT_LABEL[sp] && sp !== "tri" ? sp : "other"); return `<span class="s-${k}" style="display:inline-flex">${ic(k)}</span>`; };
-const LEVEL = { leicht: 1, mittel: 2, hart: 3 };
-const lvl = i => LEVEL[i] ? `<span class="lvl lvl-${LEVEL[i]}" role="img" aria-label="Intensität ${i}" title="${i}"><i></i><i></i><i></i></span>` : "";
+const LEVEL = { easy: 1, moderate: 2, hard: 3 };
+const lvl = i => LEVEL[i] ? `<span class="lvl lvl-${LEVEL[i]}" role="img" aria-label="${T`Intensity: ${tx(i)}`}" title="${tx(i)}"><i></i><i></i><i></i></span>` : "";
 const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-const de = x => String(x).replace(".", ",");
 // the icon already says which sport it is
-const shortTitle = d => d.kind === "rest" ? "Ruhetag" : d.title.replace(/^Rad – /, "");
+const shortTitle = d => d.kind === "rest" ? T`Rest day` : cap(d.title.replace(/^(Rad|Bike) – /, ""));
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
 let toastTimer;
 function toast(text, ms = 5000) {
@@ -61,12 +67,12 @@ function segInit(sel, key, fn) {
   });
 }
 // Chart.js and Leaflet are only fetched when a tab needs them (or in the background once
-// the first page stands), so "Heute" does not wait for them
+// the first page stands), so "Today" does not wait for them
 const libs = {};
 const loadLib = src => libs[src] ||= new Promise((ok, fail) => {
   const css = src.endsWith(".css"), el = document.createElement(css ? "link" : "script");
   if (css) { el.rel = "stylesheet"; el.href = src; } else el.src = src;
-  el.onload = ok; el.onerror = () => { delete libs[src]; fail(new Error("Eine Bibliothek konnte nicht geladen werden. Bist du online?")); };
+  el.onload = ok; el.onerror = () => { delete libs[src]; fail(new Error(T`A library could not be loaded. Are you online?`)); };
   css ? document.head.prepend(el) : document.head.append(el);   // css first, so style.css wins
 });
 let chartReady = null, mapReady = null;
@@ -88,7 +94,7 @@ function chartTheme() { Chart.defaults.color = css("--muted"); Chart.defaults.pl
 // ---------- light / dark ----------
 function labelTheme() {
   const dark = document.documentElement.dataset.theme === "dark", b = $("#themeBtn");
-  b.title = dark ? "Hell" : "Dunkel"; b.setAttribute("aria-label", dark ? "Zu heller Ansicht wechseln" : "Zu dunkler Ansicht wechseln");
+  b.title = dark ? T`Light` : T`Dark`; b.setAttribute("aria-label", dark ? T`Switch to light mode` : T`Switch to dark mode`);
   $("meta[name=theme-color]").content = dark ? "#181c22" : "#ffffff";
 }
 $("#themeBtn").onclick = () => {
@@ -121,11 +127,11 @@ async function refreshStatus() {
   const s = await api("/api/status");
   const lab = $("#syncLabel"), btn = $("#syncNewBtn"), el = $("#connStatus");
   const days = s.last_sync ? Math.round((new Date().setHours(0, 0, 0, 0) - new Date(s.last_sync).setHours(0, 0, 0, 0)) / 864e5) : null;
-  lab.innerHTML = days == null ? "Sync" : `<span class="wide">Zuletzt </span>${days === 0 ? "heute" : days === 1 ? "gestern" : `vor ${days} Tagen`}`;
-  btn.title = "Neue Aktivitäten von Garmin holen";
+  lab.innerHTML = days == null ? "Sync" : `<span class="wide">${T`Last sync`}</span>${days === 0 ? T`today` : days === 1 ? T`yesterday` : T`${days} days ago`}`;
+  btn.title = T`Get new activities from Garmin`;
   btn.classList.toggle("stale", days != null && days >= 2);
   btn.classList.toggle("hidden", !s.logged_in);
-  el.textContent = s.logged_in ? `Verbunden.${s.last_sync ? ` Letzter Abgleich am ${fmtDate(s.last_sync)}, ${s.activity_count} Aktivitäten.` : ""}` : "Nicht verbunden.";
+  el.textContent = s.logged_in ? `${T`Connected.`}${s.last_sync ? `${T` Last sync on ${fmtDate(s.last_sync)}, ${s.activity_count} activities.`}` : ""}` : T`Not connected.`;
   $("#loginWrap").classList.toggle("hidden", s.logged_in);
   $("#logoutBtn").classList.toggle("hidden", !s.logged_in);
   $("#noData").classList.toggle("hidden", s.activity_count > 0);
@@ -161,7 +167,7 @@ function ringsSvg(rings) {
     return `<g class="s-${r.sport}"><circle class="ring-bg" cx="110" cy="110" r="${R}" stroke-width="${W}"/>
       ${part ? `<circle class="ring" cx="110" cy="110" r="${R}" stroke-width="${W}" stroke-dasharray="${(len * part).toFixed(1)} ${len.toFixed(1)}" style="--len:${(len * part).toFixed(1)}"/>` : ""}
       <svg class="ring-ic${part ? " on" : ""}" x="${110 - W * .36}" y="${110 - R - W * .36}" width="${W * .72}" height="${W * .72}" viewBox="0 0 24 24"><use href="#i-${r.sport}"/></svg></g>`; }).join("");
-  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${rings.map(r => `${SPORT_NAME[r.sport]} ${r.pct} Prozent`).join(", ")}">${body}</svg>`;
+  return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="${rings.map(r => T`${SPORT_NAME[r.sport]} ${r.pct} percent`).join(", ")}">${body}</svg>`;
 }
 // open arc with a colour run and a dot, no scale
 function arcSvg(value, min, max, text) {
@@ -173,9 +179,9 @@ function arcSvg(value, min, max, text) {
   return `<svg class="gauge" viewBox="0 0 220 220" role="img" aria-label="Form ${text}">${parts[0] + parts[N - 1] + parts.slice(1, -1).join("")}
     <g class="arc-dot" style="--a:${a.toFixed(1)}deg"><circle cx="110" cy="22" r="13"/></g><text x="110" y="112">${text}</text></svg>`;
 }
-const SPORT_NAME = { run: "Laufen", bike: "Rad", swim: "Schwimmen", strength: "Kraft" };
-const FORM_WORD = { fresh: "Frisch", balanced: "Ausgeglichen", building: "Im Aufbau", overload: "Stark ermüdet" };
-const FORM_SUB = { fresh: "Gut erholt, bereit für ein Rennen", balanced: "Belastung und Erholung passen", building: "Normal in harten Wochen", overload: "Plan bald Erholung ein" };
+const SPORT_NAME = { run: T`Running`, bike: T`Cycling`, swim: T`Swimming`, strength: T`Strength` };
+const FORM_WORD = { fresh: T`Fresh`, balanced: T`Balanced`, building: T`Building up`, overload: T`Very tired` };
+const FORM_SUB = { fresh: T`Well recovered, ready to race`, balanced: T`Training and recovery match`, building: T`Normal in hard weeks`, overload: T`Plan some recovery soon` };
 let gaugesKey = "";
 function renderGauges(h) {
   const key = JSON.stringify(h);
@@ -183,37 +189,37 @@ function renderGauges(h) {
   gaugesKey = key;
   const w = h.week, f = h.form, trained = h.days.filter(d => d.level).length;
   const card = (title, body, big, sub) => `<div class="panel gauge-card"><h3>${title}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div></div>`;
-  $("#gauges").innerHTML = card("Wochenvolumen", ringsSvg(w.rings), `${w.pct} %`, `${de(w.done_h)} von ${de(w.total_h)} h`)
+  $("#gauges").innerHTML = card(T`Volume this week`, ringsSvg(w.rings), `${w.pct} %`, T`${num(w.done_h)} of ${num(w.total_h)} h`)
     + (f ? card("Form", arcSvg(f.value, -40, 30, signed(f.value)), FORM_WORD[f.state], FORM_SUB[f.state]) : "")
-    + `<div class="panel gauge-card cal-card"><h3>Letzte 12 Wochen</h3><div class="cal" role="img" aria-label="${trained} Trainingstage in den letzten 12 Wochen">
-        ${["Mo", "", "Mi", "", "Fr", "", "So"].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${d.min ? `${d.min} min` : "Pause"}"></i>`).join("")}</div>
-        <div class="g-value"><b>${trained}</b><span class="muted">Trainingstage</span></div></div>`;
+    + `<div class="panel gauge-card cal-card"><h3>${T`Last 12 weeks`}</h3><div class="cal" role="img" aria-label="${T`${trained} training days in the last 12 weeks`}">
+        ${[T`Mon`, "", T`Wed`, "", T`Fri`, "", T`Sun`].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${d.min ? `${d.min} min` : T`Rest`}"></i>`).join("")}</div>
+        <div class="g-value"><b>${trained}</b><span class="muted">${T`training days`}</span></div></div>`;
 }
 function renderToday(s) {
   const t = s.today, g = s.goal, rest = t.kind === "rest", det = t.detail || {};
   const facts = rest ? [] : [det.dist, det.dur].filter(x => x && /\d/.test(x));
-  const act = t.done ? "" : (canPush(t) ? `<button onclick="pushWorkout('${t.date}', this, 'todayMsg')">${ic("watch")}An Uhr senden</button>` : "");
+  const act = t.done ? "" : (canPush(t) ? `<button onclick="pushWorkout('${t.date}', this, 'todayMsg')">${ic("watch")}${T`Send to watch`}</button>` : "");
   $("#todayBox").innerHTML = `<div class="today-main">
-      <div class="today-date">Heute, ${t.weekday} ${fmtDateShort(t.date)}</div>
+      <div class="today-date">${T`Today, ${t.weekday} ${fmtDateShort(t.date)}`}</div>
       <h1>${esc(shortTitle(t))}</h1>
       ${facts.length || !rest ? `<div class="today-facts">${facts.map(f => `<span>${f}</span>`).join("")}
-        ${rest ? "" : `<span class="lvl-t">${lvl(t.intensity)}${cap(t.intensity)}</span>`}</div>` : ""}
+        ${rest ? "" : `<span class="lvl-t">${lvl(t.intensity)}${cap(tx(t.intensity))}</span>`}</div>` : ""}
       ${det.text ? `<p class="today-text">${cap(det.text)}</p>` : ""}
-      ${t.second ? `<p class="today-second">${t.second.done ? ic("check") : sportIcon(t.second.sport, t.second.kind)}<span>${t.done && !t.second.done ? "Noch offen" : "Dazu"}: <b>${esc(shortTitle(t.second))}</b>${t.second.detail.dur ? `, ${t.second.detail.dur}` : ""}</span></p>` : ""}
+      ${t.second ? `<p class="today-second">${t.second.done ? ic("check") : sportIcon(t.second.sport, t.second.kind)}<span>${t.done && !t.second.done ? T`Still open` : T`Plus`}: <b>${esc(shortTitle(t.second))}</b>${t.second.detail.dur ? `, ${t.second.detail.dur}` : ""}</span></p>` : ""}
       ${t.note ? `<p class="today-note">${t.note}</p>` : ""}
-      <div class="today-actions">${act}<button class="ghost" onclick="openDayEditor('${t.date}')">Ändern</button></div>
+      <div class="today-actions">${act}<button class="ghost" onclick="openDayEditor('${t.date}')">${T`Change`}</button></div>
       <div id="todayMsg" class="msg"></div>
     </div>
-    ${g && !g.is_default ? `<div class="countdown"><b>${g.days_left}</b><span>Tage bis ${esc(g.name)}</span></div>` : ""}`;
+    ${g && !g.is_default ? `<div class="countdown"><b>${g.days_left}</b><span>${T`days until ${esc(g.name)}`}</span></div>` : ""}`;
 }
 // hints can be dismissed for the rest of the week, they come back next Monday
 function renderHints(s) {
   const monday = s.week[0].date, hidden = warnHidden(monday);
   const shown = (s.warnings || []).filter(w => !hidden.includes(w));
   const missed = s.missed && !hidden.includes(s.missed) ? s.missed : null;
-  $("#hintBox").innerHTML = (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">Rest der Woche neu verteilen</button></div>
-    <button class="quiet" title="Für diese Woche ausblenden" aria-label="Hinweis für diese Woche ausblenden" onclick="hideWarns('${monday}', lastSuggest.missed)">${ic("x")}</button></div>` : "") + (shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
-    <button class="quiet" title="Für diese Woche ausblenden" aria-label="Hinweis für diese Woche ausblenden" onclick="hideWarns('${monday}', ...lastSuggest.warnings)">${ic("x")}</button></div>` : "");
+  $("#hintBox").innerHTML = (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">${T`Reshuffle rest of week`}</button></div>
+    <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', lastSuggest.missed)">${ic("x")}</button></div>` : "") + (shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
+    <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', ...lastSuggest.warnings)">${ic("x")}</button></div>` : "");
 }
 function warnHidden(monday) {
   try { return JSON.parse(localStorage.getItem(`hideWarn_${monday}`) || "[]"); } catch { return []; }
@@ -230,13 +236,13 @@ function renderWeek() {
   const days = cur ? s.week : s.next_week, ph = cur ? s.phase : s.next_phase, monday = days[0].date;
   const item = (icon, title, text, fn) => `<button onclick="this.closest('details').open=false; ${fn}">${ic(icon)}<span>${title}<small>${text}</small></span></button>`;
   $("#weekBox").innerHTML = `<div class="sec-head">
-      <div><h2>${cur ? "Diese Woche" : "Nächste Woche"}</h2>${phaseLine(ph)}</div>
+      <div><h2>${cur ? T`This week` : T`Next week`}</h2>${phaseLine(ph)}</div>
       <div class="controls">
-        ${s.next_week ? `<div class="seg"><button class="${cur ? "active" : ""}" onclick="setWeek('this')">Diese</button><button class="${cur ? "" : "active"}" onclick="setWeek('next')">Nächste</button></div>` : ""}
-        <details class="menu"><summary>Woche ändern</summary><div class="menu-pop">
-          ${item("watch", "An Garmin senden", "Lauf- und Radeinheiten in deinen Garmin-Kalender", `pushWeek('${monday}')`)}
-          ${item("sync", "Rest der Woche neu verteilen", "Ab dem zuletzt geänderten Tag, frühere Tage bleiben", `rebalanceWeek('${monday}')`)}
-          ${cur ? item("x", "Meine Änderungen verwerfen", "Zurück zum Plan dieser Woche", `resetWeek('${monday}')`) : ""}
+        ${s.next_week ? `<div class="seg"><button class="${cur ? "active" : ""}" onclick="setWeek('this')">${T`This`}</button><button class="${cur ? "" : "active"}" onclick="setWeek('next')">${T`Next`}</button></div>` : ""}
+        <details class="menu"><summary>${T`Change week`}</summary><div class="menu-pop">
+          ${item("watch", T`Send to Garmin`, T`Runs and rides into your Garmin calendar`, `pushWeek('${monday}')`)}
+          ${item("sync", T`Reshuffle rest of week`, T`From the day you changed last, earlier days stay`, `rebalanceWeek('${monday}')`)}
+          ${cur ? item("x", T`Discard my changes`, T`Back to this week's plan`, `resetWeek('${monday}')`) : ""}
         </div></details>
       </div></div>
     ${cur ? renderFill(s.fill) : ""}
@@ -246,21 +252,21 @@ function renderWeek() {
 // phase, week number, recovery week / extra run
 function phaseLine(ph) {
   if (!ph) return "";
-  return `<p class="muted week-sub">${ph.phase}, Woche ${ph.week_no} von ${ph.total}${ph.deload ? ". Entlastungswoche" : ""}${ph.ramp_start ? `. Ab jetzt ${ph.runs} Läufe` : ""}</p>`;
+  return `<p class="muted week-sub">${T`${ph.phase}, week ${ph.week_no} of ${ph.total}`}${ph.deload ? T`. Recovery week` : ""}${ph.ramp_start ? T`. ${ph.runs} runs from now on` : ""}</p>`;
 }
 function dayCard(d) {
   const rest = d.kind === "rest", det = d.detail || {};
   const meta = rest || d.skipped || d.moved ? "" : [det.dist, det.dur].filter(Boolean).join("<br>");
   let state;
   if (d.check) state = `<span class="d-state ${d.check.ok === true ? "ok" : d.check.ok === false ? "warn" : "plain"}" title="${esc(d.check.text)}">${d.check.ok === true ? ic("check") : ""}${esc(cap(d.check.short))}</span>`;
-  else if (d.done) state = `<span class="d-state ok">${ic("check")}${d.moved_from ? `statt ${d.moved_from}` : "Erledigt"}</span>`;
-  else if (d.skipped) state = `<span class="d-state plain">Pausiert</span>`;
-  else if (d.moved) state = `<span class="d-state plain">Verschoben</span>`;
+  else if (d.done) state = `<span class="d-state ok">${ic("check")}${d.moved_from ? T`instead of ${d.moved_from}` : T`Done`}</span>`;
+  else if (d.skipped) state = `<span class="d-state plain">${T`Skipped`}</span>`;
+  else if (d.moved) state = `<span class="d-state plain">${T`Moved`}</span>`;
   else state = rest ? "<span class=\"d-state\"></span>" : `<span class="d-state plain">${lvl(d.intensity)}</span>`;
   return `<button class="day ${d.is_today ? "today-col" : ""} ${rest ? "rest" : ""} ${d.skipped || d.moved ? "skipped" : ""}" onclick="openDayEditor('${d.date}')">
-      <span class="d-date"><b>${d.is_today ? "Heute" : d.day}</b> ${fmtDateShort(d.date)}${d.edited ? `<span title="von dir geändert" style="margin-left:auto">${ic("edit")}</span>` : ""}</span>
+      <span class="d-date"><b>${d.is_today ? T`Today` : d.day}</b> ${fmtDateShort(d.date)}${d.edited ? `<span title="${T`changed by you`}" style="margin-left:auto">${ic("edit")}</span>` : ""}</span>
       <span class="d-ic">${sportIcon(d.sport, d.kind)}</span>
-      <span class="d-title" lang="de">${esc(shortTitle(d))}</span>
+      <span class="d-title">${esc(shortTitle(d))}</span>
       <span class="d-meta">${meta}</span>${state}${secondRow(d.second)}</button>`;
 }
 
@@ -273,67 +279,67 @@ function secondRow(x) {
 
 const SESSION_MENU = {
   run: [
-    { kind: "easy", title: "Lockerer Dauerlauf", intensity: "leicht" },
-    { kind: "long", title: "Longrun", intensity: "mittel" },
-    { kind: "quality", title: "Intervalle (VO₂max)", intensity: "hart" },
-    { kind: "quality", title: "Tempo-/Schwellenlauf", intensity: "hart" },
-    { kind: "recovery", title: "Regenerationslauf", intensity: "leicht" },
+    { kind: "easy", title: "Easy run", intensity: "easy" },
+    { kind: "long", title: "Long run", intensity: "moderate" },
+    { kind: "quality", title: "Intervals (VO₂max)", intensity: "hard" },
+    { kind: "quality", title: "Tempo / threshold run", intensity: "hard" },
+    { kind: "recovery", title: "Recovery run", intensity: "easy" },
   ],
   bike: [
-    { kind: "endurance", title: "Grundlage (GA1)", intensity: "leicht" },
-    { kind: "long", title: "Lange Ausfahrt", intensity: "mittel" },
-    { kind: "quality", title: "Sweetspot / Schwelle", intensity: "hart" },
-    { kind: "quality", title: "VO₂max-Intervalle", intensity: "hart" },
+    { kind: "endurance", title: "Endurance (zone 2)", intensity: "easy" },
+    { kind: "long", title: "Long ride", intensity: "moderate" },
+    { kind: "quality", title: "Sweet spot / threshold", intensity: "hard" },
+    { kind: "quality", title: "VO₂max intervals", intensity: "hard" },
   ],
   swim: [
-    { kind: "easy", title: "Lockeres Schwimmen", intensity: "leicht" },
-    { kind: "quality", title: "Schwimm-Intervalle", intensity: "hart" },
+    { kind: "easy", title: "Easy swim", intensity: "easy" },
+    { kind: "quality", title: "Swim intervals", intensity: "hard" },
   ],
   strength: [
-    { kind: "strength", title: "Kraft groß", intensity: "mittel" },
-    { kind: "strength", title: "Kraft klein", intensity: "leicht" },
+    { kind: "strength", title: "Strength (big)", intensity: "moderate" },
+    { kind: "strength", title: "Strength (small)", intensity: "easy" },
   ],
 };
 const SECOND_MENU = [["strength", 0], ["strength", 1], ["run", 0], ["bike", 0], ["swim", 0]].map(([sp, i]) => ({ sport: sp, ...SESSION_MENU[sp][i] }));
 const findDay = date => [...(lastSuggest?.week || []), ...(lastSuggest?.next_week || [])].find(x => x.date === date);
 function openDayEditor(date) {
   const d = findDay(date), det = d?.detail || {};
-  const opt = (sp, o) => `<button onclick='applyOverride("${date}",${JSON.stringify({ sport: sp, ...o })})'>${sportIcon(sp, o.kind)}${o.title}${o.kind === "rest" ? "" : lvl(o.intensity)}</button>`;
-  let html = `<div class="muted">${d ? d.day + " " : ""}${fmtDate(date)}</div><h2>${d ? esc(shortTitle(d)) : "Tag"}</h2>`;
+  const opt = (sp, o) => `<button onclick='applyOverride("${date}",${JSON.stringify({ sport: sp, ...o })})'>${sportIcon(sp, o.kind)}${tx(o.title)}${o.kind === "rest" ? "" : lvl(o.intensity)}</button>`;
+  let html = `<div class="muted">${d ? d.day + " " : ""}${fmtDate(date)}</div><h2>${d ? esc(shortTitle(d)) : T`Day`}</h2>`;
   if (d) {
     const facts = d.kind === "rest" ? "" : [det.dist, det.dur].filter(Boolean).join(", ");
     html += `<p class="day-now">${facts ? `<b>${facts}</b><br>` : ""}${cap(det.text || "")}</p>`;
     if (d.check) html += `<p class="day-now muted">${esc(d.check.text)}</p>`;
   }
-  if (canPush(d)) html += `<button class="wide-btn" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}An Uhr senden</button><div id="pushMsg" class="msg"></div>`;
+  if (canPush(d)) html += `<button class="wide-btn" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button><div id="pushMsg" class="msg"></div>`;
   if (d && !d.past && !d.done && d.kind !== "rest" && d.sport !== "strength") {
-    html += `<h3>Dauer</h3><div class="scale-row">
-        <button class="ghost" onclick='shortenTo("${date}",40)'>unter 45 min</button>
-        <button class="ghost" onclick='shortenTo("${date}",55)'>unter 1 h</button>
-        <button class="ghost" onclick='applyScale("${date}",1)'>normal</button>
-        <button class="ghost" onclick='applyScale("${date}",1.3)'>länger</button></div>`;
+    html += `<h3>${T`Duration`}</h3><div class="scale-row">
+        <button class="ghost" onclick='shortenTo("${date}",40)'>${T`under 45 min`}</button>
+        <button class="ghost" onclick='shortenTo("${date}",55)'>${T`under 1 h`}</button>
+        <button class="ghost" onclick='applyScale("${date}",1)'>${T`normal`}</button>
+        <button class="ghost" onclick='applyScale("${date}",1.3)'>${T`longer`}</button></div>`;
   }
   if (d && (d.second || !d.past)) {
     const x = d.second, set = (o, inner) => `<button onclick='setSecond("${date}",${JSON.stringify(o)})'>${inner}</button>`;
-    html += `<h3>Zweite Einheit</h3>${x ? `<p class="day-now"><b>${esc(shortTitle(x))}</b>${x.detail.dur ? `, ${x.detail.dur}` : ""}<br>${esc(x.check?.text || x.detail.text || "")}</p>` : ""}`;
-    if (!d.past && !x?.done) html += `<div class="opts">${SECOND_MENU.filter(o => o.sport !== d.sport && o.title !== x?.title)
-      .map(o => set(o, sportIcon(o.sport, o.kind) + o.title + lvl(o.intensity))).join("")}${x ? set({ kind: "none" }, ic("x") + "Keine zweite Einheit") : ""}</div>`;
+    html += `<h3>${T`Second session`}</h3>${x ? `<p class="day-now"><b>${esc(shortTitle(x))}</b>${x.detail.dur ? `, ${x.detail.dur}` : ""}<br>${esc(x.check?.text || x.detail.text || "")}</p>` : ""}`;
+    if (!d.past && !x?.done) html += `<div class="opts">${SECOND_MENU.filter(o => o.sport !== d.sport && tx(o.title) !== x?.title)
+      .map(o => set(o, sportIcon(o.sport, o.kind) + tx(o.title) + lvl(o.intensity))).join("")}${x ? set({ kind: "none" }, ic("x") + T`No second session`) : ""}</div>`;
   }
-  html += `<h3>Stattdessen</h3><div class="opts">${opt("run", { kind: "rest", title: "Ruhetag / Pause", intensity: "leicht" })}
+  html += `<h3>${T`Instead`}</h3><div class="opts">${opt("run", { kind: "rest", title: "Rest day / break", intensity: "easy" })}
     ${["run", "bike", "swim", "strength"].map(sp => SESSION_MENU[sp].map(o => opt(sp, o)).join("")).join("")}</div>
-    ${d?.edited || d?.second?.edited ? `<button class="ghost wide-btn" onclick="resetOverride('${date}')">Zurück zum Plan</button>` : ""}`;
+    ${d?.edited || d?.second?.edited ? `<button class="ghost wide-btn" onclick="resetOverride('${date}')">${T`Back to the plan`}</button>` : ""}`;
   $("#dayModalContent").innerHTML = html;
   $("#dayModal").classList.remove("hidden");
   $("#dayModal .modal-card").scrollTop = 0;
 }
 async function pushWorkout(date, btn, msgId) {
   const msg = $("#" + msgId);
-  btn.disabled = true; msg.className = "msg"; msg.textContent = "Wird gesendet …";
+  btn.disabled = true; msg.className = "msg"; msg.textContent = T`Sending …`;
   try {
     const r = await api("/api/workout/push", { method: "POST", body: JSON.stringify({ date }) });
     msg.className = "msg ok"; msg.textContent = r.scheduled
-      ? `„${r.name}“ steht am ${fmtDateShort(date)} im Garmin-Kalender. Auf der Uhr nach dem nächsten Sync.`
-      : `„${r.name}“ ist hochgeladen, aber ohne Termin. Leg ihn in Garmin Connect fest.`;
+      ? T`“${r.name}” is in your Garmin calendar for ${fmtDateShort(date)}. It reaches the watch with the next sync.`
+      : T`“${r.name}” is uploaded but has no date. Set one in Garmin Connect.`;
   } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
   finally { btn.disabled = false; }
 }
@@ -373,14 +379,14 @@ async function rebalanceWeek(weekMonday) {
 }
 async function pushWeek(monday) {
   const msg = $("#weekMsg");
-  msg.className = "msg"; msg.textContent = "Wird an Garmin gesendet …";
+  msg.className = "msg"; msg.textContent = T`Sending to Garmin …`;
   try {
     const r = await api("/api/workout/push-week", { method: "POST", body: JSON.stringify({ week_monday: monday }) });
     let t = r.sent.length
-      ? `Im Garmin-Kalender: ${r.sent.map(x => `${x.day} ${x.title}`).join(", ")}.`
-      : "In dieser Woche ist keine Lauf- oder Radeinheit mehr offen.";
-    if (r.removed.length) t += ` Alte Einträge entfernt: ${r.removed.join(", ")}.`;
-    if (r.errors.length) t += ` Nicht geklappt: ${r.errors.map(e => e.day).join(", ")}.`;
+      ? T`In your Garmin calendar: ${r.sent.map(x => `${x.day} ${x.title}`).join(", ")}.`
+      : T`There is no run or ride left in this week.`;
+    if (r.removed.length) t += T` Old entries removed: ${r.removed.join(", ")}.`;
+    if (r.errors.length) t += T` Did not work: ${r.errors.map(e => e.day).join(", ")}.`;
     msg.className = "msg " + (r.errors.length ? "err" : "ok"); msg.textContent = t;
   } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
 }
@@ -412,21 +418,21 @@ document.addEventListener("click", e => $$("details.menu[open]").forEach(m => { 
 
 // ---------- stats + activities ----------
 const stat = (k, v, sub = "", icon = "") => `<div class="stat"><div class="k">${icon}${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
-const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + de(Math.abs(n));
+const signed = n => (n > 0 ? "+" : n < 0 ? "−" : "") + num(Math.abs(n));
 function renderCards(s) {
   const cards = [
-    stat("Pro Woche", `${de(s.weekly_hours)} <small>h</small>`, `${de(s.weekly_km)} km Laufen und Rad`),
-    stat("Laufen", `${de(s.run.km)} <small>km</small>`, `${s.run.count}×, längster ${de(s.run.longest_km)} km`, sportIcon("run")),
-    stat("Rad", `${de(s.bike.km)} <small>km</small>`, `${s.bike.count}×, längste ${de(s.bike.longest_km)} km`, sportIcon("bike")),
+    stat(T`Per week`, `${num(s.weekly_hours)} <small>h</small>`, T`${num(s.weekly_km)} km running and cycling`),
+    stat(T`Running`, `${num(s.run.km)} <small>km</small>`, T`${s.run.count}×, longest ${num(s.run.longest_km)} km`, sportIcon("run")),
+    stat(T`Cycling`, `${num(s.bike.km)} <small>km</small>`, T`${s.bike.count}×, longest ride ${num(s.bike.longest_km)} km`, sportIcon("bike")),
   ];
-  if (s.swim.count) cards.push(stat("Schwimmen", `${de((s.swim.meters / 1000).toFixed(1))} <small>km</small>`, `${s.swim.count}×`, sportIcon("swim")));
+  if (s.swim.count) cards.push(stat(T`Swimming`, `${num((s.swim.meters / 1000).toFixed(1))} <small>km</small>`, `${s.swim.count}×`, sportIcon("swim")));
   $("#statCards").innerHTML = cards.join("");
 }
 
 const ACT_VAL = { date: a => a.start_time || "", sport: a => a.sport || "", name: a => (a.name || "").toLowerCase(),
   dist: a => a.distance_m || 0, dur: a => a.duration_s || 0, hr: a => a.avg_hr || 0, pace: a => actFilter === "bike" ? -(a.power_w || 0) : paceSecPerKm(a) ?? 1e9 };
 // rides: watts (speed only if the ride was recorded without power), everything else: pace
-const effortStr = a => a.sport === "bike" && a.power_w ? `${a.power_w} W` : paceStr(a) === "–" ? "" : de(paceStr(a));
+const effortStr = a => a.sport === "bike" && a.power_w ? `${a.power_w} W` : paceStr(a) === "–" ? "" : num(paceStr(a));
 function renderActs() {
   const cutoff = new Date(Date.now() - dashWeeks * 7 * 864e5).toISOString().slice(0, 10);
   let list = allActs.filter(a => (actFilter === "all" || a.sport === actFilter) && (a.start_time || "").slice(0, 10) >= cutoff);
@@ -437,17 +443,17 @@ function renderActs() {
   });
   const total = list.length;
   list = list.slice(0, actAll ? 50 : 10);
-  $("#actMore").textContent = total > 10 ? (actAll ? "Weniger anzeigen" : `${Math.min(total, 50)} anzeigen`) : "";
+  $("#actMore").textContent = total > 10 ? (actAll ? T`Show less` : T`Show ${Math.min(total, 50)}`) : "";
   $("#actMore").classList.toggle("hidden", total <= 10);
-  $("#actPace").textContent = { all: "Tempo / Watt", bike: "Watt (NP)" }[actFilter] || "Tempo";
+  $("#actPace").textContent = { all: T`Pace / watts`, bike: T`Watts (NP)` }[actFilter] || T`Pace`;
   const tb = $("#actTable tbody");
   tb.innerHTML = list.length ? list.map(a => `<tr onclick="openDetail(${a.id})">
-    <td>${fmtDateShort(a.start_time)}<span class="wide">${String(a.start_time).slice(0, 4)}</span></td>
+    <td>${fmtDateShort(a.start_time)}<span class="wide">${I18N.lang === "de" ? "" : " "}${String(a.start_time).slice(0, 4)}</span></td>
     <td><button class="act-name" title="${TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport] || a.sport}">${sportIcon(a.sport)}<span>${esc(a.name) || TYPE_LABEL[a.type_key] || SPORT_LABEL[a.sport]}</span></button></td>
-    <td class="num">${a.distance_m > 50 ? de((a.distance_m / 1000).toFixed(1)) : ""}</td>
+    <td class="num">${a.distance_m > 50 ? num((a.distance_m / 1000).toFixed(1)) : ""}</td>
     <td class="num">${fmtHMS(a.duration_s)}</td>
     <td class="num wide">${effortStr(a)}</td>
-    <td class="num wide">${a.avg_hr ? Math.round(a.avg_hr) : ""}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">Keine Aktivitäten in diesem Zeitraum.</td></tr>`;
+    <td class="num wide">${a.avg_hr ? Math.round(a.avg_hr) : ""}</td></tr>`).join("") : `<tr><td colspan="6" class="muted">${T`No activities in this period.`}</td></tr>`;
   $$("#actTable th.sortable").forEach(th => th.setAttribute("aria-sort", th.dataset.key === actSort ? (actDir < 0 ? "descending" : "ascending") : "none"));
 }
 $("#actMore").onclick = () => { actAll = !actAll; renderActs(); };
@@ -474,30 +480,30 @@ async function loadAnalyse() {
   } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
 }
 function showAna(v) { $(`#anaView [data-v=${v}]`).click(); scrollTo({ top: 0 }); }
-const DIR = { up: "besser", down: "schlechter", flat: "gleich" };
+const DIR = { up: T`better`, down: T`worse`, flat: T`unchanged` };
 function renderOverview(o) {
   $("#ovCards").innerHTML = o.cards.map(c => `<button class="ov-card" onclick="showAna('${c.view}')"><span class="ov-k">${c.title}</span>
       <span class="ov-h ${c.dir}"><i role="img" aria-label="${DIR[c.dir]}">${ic("arrow")}</i>${c.head}</span><span class="ov-t">${c.text}</span></button>`).join("")
-    || `<div class="panel"><p class="muted">Noch nicht genug Daten. Nach ein paar Wochen Training steht hier, was besser und was schlechter wird.</p></div>`;
-  $("#ovFocus").innerHTML = o.focus ? `<div class="panel ov-focus"><h3>Worauf du achten kannst</h3><p>${o.focus}</p></div>` : "";
+    || `<div class="panel"><p class="muted">${T`Not enough data yet. After a few weeks of training you will see here what is getting better and what is getting worse.`}</p></div>`;
+  $("#ovFocus").innerHTML = o.focus ? `<div class="panel ov-focus"><h3>${T`What to look out for`}</h3><p>${o.focus}</p></div>` : "";
   $("#ovFigures").innerHTML = o.figures.map(f => stat(f.k, f.v, f.s)).join("");
   $("#ovFigures").classList.toggle("hidden", !o.figures.length);
 }
 segInit("#anaView", "v", v => { anaView = v; $(`#anaView [data-v=${v}]`).scrollIntoView({ block: "nearest", inline: "center" }); loadAnalyse(); });
 $("#loadWeatherBtn").onclick = async () => {
   const btn = $("#loadWeatherBtn"), msg = $("#weatherMsg"); btn.disabled = true;
-  msg.textContent = "Temperaturen werden geladen, das kann dauern …";
+  msg.textContent = T`Loading temperatures, this can take a while …`;
   try {
     const r = await api("/api/weather/sync", { method: "POST", body: JSON.stringify({ sport: "run", days: 0, limit: 150 }) });
-    msg.textContent = `${r.total} Läufe mit Temperatur, ${r.fetched} davon neu.` + (r.remaining ? ` ${r.remaining} fehlen noch, dafür noch einmal laden.` : "");
+    msg.textContent = T`${r.total} runs with temperature, ${r.fetched} of them new.` + (r.remaining ? T` ${r.remaining} are still missing, load again to get them.` : "");
     loadAnalyse();
   } catch (e) { msg.textContent = e.message; }
   finally { btn.disabled = false; }
 };
 function renderHeat(h) {
   const box = $("#heatBox");
-  if (!h || !h.available) { box.innerHTML = `<p class="muted">Dafür fehlen noch Läufe mit Temperatur.</p>`; return; }
-  box.innerHTML = `<table><thead><tr><th>Temperatur</th><th class="num">Tempo</th><th class="num">Ø Puls</th><th class="num">Läufe</th></tr></thead><tbody>
+  if (!h || !h.available) { box.innerHTML = `<p class="muted">${T`This needs runs with temperature data.`}</p>`; return; }
+  box.innerHTML = `<table><thead><tr><th>${T`Temperature`}</th><th class="num">${T`Pace`}</th><th class="num">${T`Avg pulse`}</th><th class="num">${T`Runs`}</th></tr></thead><tbody>
     ${h.bands.map(b => `<tr><td>${b.label}</td><td class="num"><b>${fmtPaceS(b.pace_s)}</b> /km</td><td class="num">${b.hr ? Math.round(b.hr) : ""}</td><td class="num">${b.count}</td></tr>`).join("")}</tbody></table>
     ${h.verdict ? `<p style="margin-top:12px">${h.verdict}</p>` : ""}`;
 }
@@ -514,29 +520,29 @@ let bikePowerChart, curveChart, fitChart;
 function renderCurve(c) {
   curveChart?.destroy(); curveChart = null;
   $("#curveChart").parentElement.classList.toggle("hidden", !c.available);
-  if (!c.available) { $("#curveBox").innerHTML = `<p class="muted">Dafür fehlen Fahrten mit Leistungsmesser aus den letzten 90 Tagen.</p>`; return; }
+  if (!c.available) { $("#curveBox").innerHTML = `<p class="muted">${T`This needs rides with a power meter from the last 90 days.`}</p>`; return; }
   const ds = (label, data, color, w) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: w, pointRadius: 4 });
   const opt = lineScales(); Object.assign(opt.y, { type: "logarithmic", min: 100, max: 1600 });   // sprint and hour in one picture
   opt.y.ticks = { ...AX, autoSkip: false, callback: v => [100, 200, 400, 800, 1600].includes(v) ? v : null }; opt.y.afterBuildTicks = a => { a.ticks = [100, 200, 400, 800].map(value => ({ value })); };
   const all = [...c.now, ...c.before].filter(Boolean); opt.y.max = Math.max(...all) * 1.15; opt.y.min = Math.min(100, ...all);
-  curveChart = new Chart($("#curveChart"), { type: "line", data: { labels: c.labels, datasets: [ds("Letzte 90 Tage", c.now, SPORT_COLOR.bike, 3), ds("90 Tage davor", c.before, css("--other"), 2)] },
+  curveChart = new Chart($("#curveChart"), { type: "line", data: { labels: c.labels, datasets: [ds(T`Last 90 days`, c.now, SPORT_COLOR.bike, 3), ds(T`90 days before`, c.before, css("--other"), 2)] },
     options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: x => `${x.dataset.label}: ${x.parsed.y} W` } } }, scales: opt } });
   const w = v => v ? `${v} W` : "–";
-  $("#curveBox").innerHTML = `<table><thead><tr><th>Dauer</th><th class="num">Letzte 90 Tage</th><th class="num">Davor</th><th class="num">Vor einem Jahr</th></tr></thead><tbody>
+  $("#curveBox").innerHTML = `<table><thead><tr><th>${T`Duration`}</th><th class="num">${T`Last 90 days`}</th><th class="num">${T`Before`}</th><th class="num">${T`A year ago`}</th></tr></thead><tbody>
     ${c.labels.map((l, i) => `<tr><td>${l}</td><td class="num"><b>${w(c.now[i])}</b></td><td class="num">${w(c.before[i])}</td><td class="num muted">${w(c.year[i])}</td></tr>`).join("")}</tbody></table>
-    <p class="muted" style="margin-top:12px">Das sind Bestwerte aus normalen Fahrten. Ohne harte Einheit über genau diese Dauer fällt der Wert niedriger aus, als du könntest.</p>`;
+    <p class="muted" style="margin-top:12px">${T`These are the best values from normal rides. Without a hard effort of exactly this length, the value is lower than what you could do.`}</p>`;
 }
 function renderBike(b) {
   $("#ftpInput").value = b.ftp || "";
   const st = b.stats;
   $("#bikeStats").innerHTML = [
-    stat("FTP", `${b.ftp || "–"} <small>W</small>`, "Schwellenleistung"),
-    stat("Gesamt", `${st.km} <small>km</small>`, `${st.count} Fahrten, ${st.hours} h`),
-    stat("Längste Fahrt", `${de(st.longest_km)} <small>km</small>`, `höchstens ${st.elevation} Hm`),
-    stat("Beste Leistung", `${st.best_power || "–"} <small>W</small>`, "NP einer Fahrt"),
+    stat("FTP", `${b.ftp || "–"} <small>W</small>`, T`Threshold power`),
+    stat(T`Total`, `${st.km} <small>km</small>`, T`${st.count} rides, ${st.hours} h`),
+    stat(T`Longest ride`, `${num(st.longest_km)} <small>km</small>`, T`up to ${st.elevation} m of climbing`),
+    stat(T`Best power`, `${st.best_power || "–"} <small>W</small>`, T`NP of one ride`),
   ].join("");
   $("#bikeZones").innerHTML = b.zones.length ? `<table><tbody>${b.zones.map(z => `<tr><td>${z.name}</td><td class="num"><b>${z.lo}–${z.hi}</b> W</td></tr>`).join("")}</tbody></table>`
-    : `<p class="muted">Trag oben deine FTP ein, dann erscheinen hier die Zonen.</p>`;
+    : `<p class="muted">${T`Enter your FTP above to see the zones here.`}</p>`;
   bikePowerChart?.destroy();
   bikePowerChart = simpleLine("bikePowerChart", b.labels, b.power, SPORT_COLOR.bike);
 }
@@ -557,32 +563,32 @@ function renderVolume(wv) {
     options: { onClick: (e, els, ch) => { const hit = ch.getElementsAtEventForMode(e, "index", { intersect: false }, true); if (hit.length) showWeekDetail(hit[0].index); },
       interaction: { intersect: false, mode: "index" },
       plugins: { legend: { display: datasets.length > 1, align: "start" },
-        tooltip: { filter: c => c.parsed.y > 0, callbacks: { label: c => `${c.dataset.label}: ${de(c.parsed.y)} ${wv.unit}` } } }, scales: sc2 } });
+        tooltip: { filter: c => c.parsed.y > 0, callbacks: { label: c => `${c.dataset.label}: ${num(c.parsed.y)} ${wv.unit}` } } }, scales: sc2 } });
 }
 const zoneBar = (pct, click) => `<div class="zonebar">${pct.map((p, i) => p > 0 ? `<button class="z${i}" ${click ? `onclick="showZoneActivities(${i})"` : "tabindex=-1"} title="Zone ${i + 1}: ${p} %" style="width:${p}%;background:${ZC[i]}">${p >= 7 ? "Z" + (i + 1) : ""}</button>` : "").join("")}</div>`;
-const zoneTrio = (a, b, c) => `<div class="trio"><span><b>${a} %</b> locker (Z1–2)</span><span><b>${b} %</b> mittel (Z3)</span><span><b>${c} %</b> hart (Z4–5)</span></div>`;
+const zoneTrio = (a, b, c) => `<div class="trio"><span><b>${a} %</b> ${T`easy (Z1–2)`}</span><span><b>${b} %</b> ${T`moderate (Z3)`}</span><span><b>${c} %</b> ${T`hard (Z4–5)`}</span></div>`;
 async function showWeekDetail(index) {
   const start = curWv && curWv.week_starts[index];
   if (!start) return;
   const box = $("#volumeDetail");
   const d = await api(`/api/week-detail?start=${start}`);
-  box.innerHTML = `<div class="week-detail-box"><div class="wdh"><h3>Woche ab ${fmtDate(start)}</h3>
-      <button class="quiet icon-only" aria-label="Schließen" onclick="document.getElementById('volumeDetail').innerHTML=''">${ic("x")}</button></div>
-    <p class="muted">${d.count} Einheiten, ${de(d.hours)} h, ${de(d.km)} km</p>
-    <div class="rows">${d.activities.map(a => `<button class="row" onclick="openDetail(${a.id})">${sportIcon(a.sport)}<span class="grow">${esc(a.name || SPORT_LABEL[a.sport])}<br><span class="muted">${fmtDateShort(a.date)}${a.avg_hr ? `, Ø Puls ${Math.round(a.avg_hr)}` : ""}</span></span>
-      <span class="num">${a.km ? de(a.km) + " km<br>" : ""}<span class="muted">${fmtHMS(a.duration_s)}</span></span></button>`).join("") || `<p class="muted">Keine Aktivitäten.</p>`}</div>
+  box.innerHTML = `<div class="week-detail-box"><div class="wdh"><h3>${T`Week from ${fmtDate(start)}`}</h3>
+      <button class="quiet icon-only" aria-label="${T`Close`}" onclick="document.getElementById('volumeDetail').innerHTML=''">${ic("x")}</button></div>
+    <p class="muted">${T`${d.count} sessions, ${num(d.hours)} h, ${num(d.km)} km`}</p>
+    <div class="rows">${d.activities.map(a => `<button class="row" onclick="openDetail(${a.id})">${sportIcon(a.sport)}<span class="grow">${esc(a.name || SPORT_LABEL[a.sport])}<br><span class="muted">${fmtDateShort(a.date)}${a.avg_hr ? T`, avg pulse ${Math.round(a.avg_hr)}` : ""}</span></span>
+      <span class="num">${a.km ? num(a.km) + " km<br>" : ""}<span class="muted">${fmtHMS(a.duration_s)}</span></span></button>`).join("") || `<p class="muted">${T`No activities.`}</p>`}</div>
     ${d.has_zones ? zoneBar(d.zone_pct) + zoneTrio(d.zone_pct[0] + d.zone_pct[1], d.zone_pct[2], d.zone_pct[3] + d.zone_pct[4]) : ""}</div>`;
 }
 segInit("#volSport", "s", v => { volSport = v; loadAnalyse(); });
 segInit("#metricToggle", "metric", v => { wcfg.metric = v; loadAnalyse(); });
 $("#horizon").onchange = e => { wcfg.weeks = +e.target.value; loadAnalyse(); };
 
-const FORM_EXPLAIN = `<details class="explain"><summary>Was bedeuten die Werte?</summary><div class="explain-body">
-  <p>Jede Einheit erzeugt eine Trainingslast (Garmin Training Load, sonst Dauer mal Intensität).</p>
-  <p><b>Fitness</b> ist der Schnitt deiner Last über 42 Tage und ändert sich langsam. <b>Ermüdung</b> ist der Schnitt über 7 Tage.</p>
-  <p><b>Form</b> ist Fitness minus Ermüdung. Vor einem Rennen soll sie im Plus sein, im Aufbau sind −10 bis −25 normal.</p></div></details>`;
+const FORM_EXPLAIN = `<details class="explain"><summary>${T`What do the values mean?`}</summary><div class="explain-body">
+  <p>${T`Every session creates a training load (Garmin Training Load, otherwise duration times intensity).`}</p>
+  <p>${T`<b>Fitness</b> is your average load over 42 days and changes slowly. <b>Fatigue</b> is the average over 7 days.`}</p>
+  <p>${T`<b>Form</b> is fitness minus fatigue. Before a race it should be positive, while building up −10 to −25 is normal.`}</p></div></details>`;
 // named areas behind the curve, so a value explains itself (limits as in form_curve)
-const FORM_BANDS = [[8, Infinity, "--form-fresh", "Frisch"], [-10, 8, "--form-even", "Ausgeglichen"], [-25, -10, "--form-build", "Im Aufbau"], [-Infinity, -25, "--form-tired", "Stark ermüdet"]];
+const FORM_BANDS = [[8, Infinity, "--form-fresh", T`Fresh`], [-10, 8, "--form-even", T`Balanced`], [-25, -10, "--form-build", T`Building up`], [-Infinity, -25, "--form-tired", T`Very tired`]];
 const formBands = { id: "formBands", beforeDatasetsDraw({ ctx, chartArea: a, scales: { y } }) {
   ctx.save();
   FORM_BANDS.forEach(([lo, hi, fill]) => {
@@ -603,16 +609,16 @@ const formBands = { id: "formBands", beforeDatasetsDraw({ ctx, chartArea: a, sca
 } };
 function renderFormChart(f) {
   formChart?.destroy(); fitChart?.destroy(); formChart = fitChart = null;
-  if (!f.available) { $("#formLegend").innerHTML = `<p class="muted">Noch nicht genug Daten.</p>`; $("#formStats").innerHTML = ""; return; }
-  $("#formStats").innerHTML = stat("Form", signed(f.form), f.message) + stat("Fitness", de(f.fitness), "Schnitt über 42 Tage") + stat("Ermüdung", de(f.fatigue), "Schnitt über 7 Tage");
+  if (!f.available) { $("#formLegend").innerHTML = `<p class="muted">${T`Not enough data yet.`}</p>`; $("#formStats").innerHTML = ""; return; }
+  $("#formStats").innerHTML = stat("Form", signed(f.form), f.message) + stat("Fitness", num(f.fitness), T`Average over 42 days`) + stat(T`Fatigue`, num(f.fatigue), T`Average over 7 days`);
   const line = (id, data, color, name, extra = {}, plugins = []) => { const sc2 = lineScales(10); Object.assign(sc2.y, extra);
     return new Chart($(id), { type: "line", plugins, data: { labels: f.labels.map(fmtDateShort), datasets: [{ label: name, data, borderColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: color }] },
-      options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${name}: ${de(c.parsed.y)}` } } }, scales: sc2 } }); };
+      options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${name}: ${num(c.parsed.y)}` } } }, scales: sc2 } }); };
   formChart = line("#formChart", f.tsb, css("--sc-ink"), "Form", { grid: { display: false }, suggestedMin: -30, suggestedMax: 15 }, [formBands]);
   const two = (label, data, color) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5 });
   const sc3 = lineScales(10); sc3.y.beginAtZero = true;
-  fitChart = new Chart($("#fitChart"), { type: "line", data: { labels: f.labels.map(fmtDateShort), datasets: [two("Fitness (42 Tage)", f.ctl, SPORT_COLOR.run), two("Ermüdung (7 Tage)", f.atl, css("--fatigue"))] },
-    options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${de(c.parsed.y)}` } } }, scales: sc3 } });
+  fitChart = new Chart($("#fitChart"), { type: "line", data: { labels: f.labels.map(fmtDateShort), datasets: [two(T`Fitness (42 days)`, f.ctl, SPORT_COLOR.run), two(T`Fatigue (7 days)`, f.atl, css("--fatigue"))] },
+    options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${num(c.parsed.y)}` } } }, scales: sc3 } });
   $("#formLegend").innerHTML = FORM_EXPLAIN;
 }
 let vo2Chart, vo2Data, vo2Months = 12;
@@ -628,13 +634,13 @@ const goalLine = { id: "goalLine", afterDatasetsDraw({ ctx, chartArea: a, scales
 function renderVo2(v) {
   vo2Data = v; vo2Chart?.destroy(); vo2Chart = null;
   $("#vo2Chart").parentElement.classList.toggle("hidden", !v.available); $("#vo2Range").classList.toggle("hidden", !v.available);
-  if (!v.available) { $("#vo2Stats").innerHTML = ""; $("#vo2Note").innerHTML = `<p class="muted">Garmin hat noch keinen Wert geliefert. Er kommt nach ein paar Läufen mit Puls und GPS.</p>`; return; }
-  const today = dayNo(new Date().toISOString().slice(0, 10)), g = v.goal, one = x => de(x.toFixed(1));
+  if (!v.available) { $("#vo2Stats").innerHTML = ""; $("#vo2Note").innerHTML = `<p class="muted">${T`Garmin has not delivered a value yet. It comes after a few runs with pulse and GPS.`}</p>`; return; }
+  const today = dayNo(new Date().toISOString().slice(0, 10)), g = v.goal, one = x => num(x.toFixed(1));
   let from = vo2Months ? today - Math.round(vo2Months * 30.44) : dayNo(v.points[0][0]);
   const pts = v.points.map(([d, y]) => ({ x: dayNo(d), y })).filter(p => p.x >= from);
   const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
-  $("#vo2Stats").innerHTML = st("Aktuell", one(v.now), fmtDate(v.date)) + st("Höchster Wert in 12 Monaten", one(v.best.value), fmtDate(v.best.date))
-    + (v.year_ago ? st("Vor einem Jahr", one(v.year_ago), `heute ${signed(+(v.now - v.year_ago).toFixed(1))}`) : "") + (g ? st(`Nötig für ${g.time}`, one(g.needs), v.now >= g.needs ? "erreicht" : `es fehlen ${one(g.needs - v.now)}`) : "");
+  $("#vo2Stats").innerHTML = st(T`Now`, one(v.now), fmtDate(v.date)) + st(T`Highest value in 12 months`, one(v.best.value), fmtDate(v.best.date))
+    + (v.year_ago ? st(T`A year ago`, one(v.year_ago), T`today ${signed(+(v.now - v.year_ago).toFixed(1))}`) : "") + (g ? st(T`Needed for ${g.time}`, one(g.needs), v.now >= g.needs ? T`reached` : T`${one(g.needs - v.now)} to go`) : "");
   const col = SPORT_COLOR.run, sc = lineScales(), ys = pts.map(p => p.y).concat(g ? [g.needs] : []);
   Object.assign(sc.y, { min: 2 * Math.floor((Math.min(...ys) - .5) / 2), max: 2 * Math.ceil((Math.max(...ys) + .5) / 2) }); sc.y.ticks = { ...AX, stepSize: 2, precision: 0 };
   const span = today - from, step = span < 250 ? 1 : span < 500 ? 2 : span < 1100 ? 4 : 12;
@@ -644,96 +650,95 @@ function renderVo2(v) {
   const fill = ({ chart: { ctx, chartArea: a } }) => { if (!a) return "transparent"; const h = ctx.createLinearGradient(0, a.top, 0, a.bottom); h.addColorStop(0, col + "40"); h.addColorStop(1, col + "00"); return h; };
   vo2Chart = new Chart($("#vo2Chart"), { type: "line", plugins: [goalLine],
     data: { datasets: [{ data: pts, borderColor: col, backgroundColor: fill, fill: "start", borderWidth: 2.5, cubicInterpolationMode: "monotone", pointRadius: pts.length > 160 ? 0 : 3, pointHoverRadius: 6, pointBackgroundColor: col }] },
-    options: { interaction: { intersect: false, mode: "nearest", axis: "x" }, scales: sc, plugins: { legend: { display: false }, goalLine: g ? { value: g.needs, text: `${one(g.needs)} für ${g.time}` } : {},
+    options: { interaction: { intersect: false, mode: "nearest", axis: "x" }, scales: sc, plugins: { legend: { display: false }, goalLine: g ? { value: g.needs, text: T`${one(g.needs)} for ${g.time}` } : {},
       tooltip: { displayColors: false, callbacks: { title: c => fmtDate(dayIso(c[0].parsed.x)), label: c => `VO₂max ${one(c.parsed.y)}` } } } } });
-  $("#vo2Note").innerHTML = `<p class="muted">Alle Werte kommen direkt von Garmin.</p>`;
+  $("#vo2Note").innerHTML = `<p class="muted">${T`All values come straight from Garmin.`}</p>`;
 }
 let roadChart;
 function renderRoad(r) {
   roadChart?.destroy(); roadChart = null;
   $("#roadPanel").classList.toggle("hidden", !r.available);
   if (!r.available) return;
-  $("#roadTitle").textContent = `Dein Weg zum ${r.name}`;
+  $("#roadTitle").textContent = T`Your road to ${r.name}`;
   const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
-  $("#roadStats").innerHTML = st("Kilometer pro Woche", `${r.avg} km`, "Schnitt der letzten 4 Wochen") + st("Längster Lauf", `${r.longest} km`, "in den letzten 6 Wochen")
-    + (r.peak_km ? st("Höchste Woche im Plan", `${r.peak_km} km`, "so weit geht es noch hoch") + st("Längster Lauf im Plan", `${r.peak_long} km`, "vor dem Rennen") : "");
+  $("#roadStats").innerHTML = st(T`Kilometres per week`, `${r.avg} km`, T`Average of the last 4 weeks`) + st(T`Longest run`, `${r.longest} km`, T`in the last 6 weeks`)
+    + (r.peak_km ? st(T`Biggest week in the plan`, `${r.peak_km} km`, T`this is how far it still builds`) + st(T`Longest run in the plan`, `${r.peak_long} km`, T`before the race`) : "");
   const run = SPORT_COLOR.run, w = r.weeks, gap = css("--panel");
   const ds = (label, data, color) => ({ label, data, backgroundColor: color, stack: "w", borderColor: gap, borderWidth: { top: 2 }, borderRadius: 4, maxBarThickness: 34 });
   const sc = lineScales(10); sc.x.stacked = sc.y.stacked = true; sc.y.beginAtZero = true;
-  roadChart = new Chart($("#roadChart"), { type: "bar", data: { labels: w.map(x => x.race ? "Rennen" : fmtDateShort(x.date)),
-      datasets: [ds("Longrun", w.map(x => x.long), run), ds("Weitere Läufe", w.map(x => +(x.done - x.long).toFixed(1)), run + "80"), ds("Geplant", w.map(x => x.open), css("--track"))] },
+  roadChart = new Chart($("#roadChart"), { type: "bar", data: { labels: w.map(x => x.race ? T`Race` : fmtDateShort(x.date)),
+      datasets: [ds(T`Long run`, w.map(x => x.long), run), ds(T`Other runs`, w.map(x => +(x.done - x.long).toFixed(1)), run + "80"), ds(T`Planned`, w.map(x => x.open), css("--track"))] },
     options: { interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { align: "start" }, tooltip: { filter: c => c.parsed.y > 0,
-      callbacks: { title: c => w[c[0].dataIndex].race ? "Rennwoche" : `Woche ab ${c[0].label}`, label: c => `${c.dataset.label}: ${de(c.parsed.y)} km${c.datasetIndex === 2 && w[c.dataIndex].plan_long ? `, längster Lauf ${w[c.dataIndex].plan_long} km` : ""}` } } } } });
+      callbacks: { title: c => w[c[0].dataIndex].race ? T`Race week` : T`Week from ${c[0].label}`, label: c => `${c.dataset.label}: ${num(c.parsed.y)} km${c.datasetIndex === 2 && w[c.dataIndex].plan_long ? T`, longest run ${w[c.dataIndex].plan_long} km` : ""}` } } } } });
 }
 function renderPace(e) {
   effChart?.destroy(); effChart = null;
   $("#effChart").parentElement.classList.toggle("hidden", !e.available);
-  if (!e.available) { $("#effNote").innerHTML = `<p class="muted">Dafür fehlen noch lockere Läufe mit Puls.</p>`; return; }
-  $("#paceTitle").textContent = `Lockeres Tempo bei Puls ${e.pulse}`;
+  if (!e.available) { $("#effNote").innerHTML = `<p class="muted">${T`This needs easy runs with pulse data.`}</p>`; return; }
+  $("#paceTitle").textContent = T`Easy pace at pulse ${e.pulse}`;
   effChart = simpleLine("effChart", e.labels.map(fmtDateShort), e.values, SPORT_COLOR.run);
   const o = effChart.options; o.scales.y.reverse = true; o.scales.y.ticks.callback = v => fmtPaceS(v); o.scales.y.ticks.stepSize = 15;
-  o.plugins.tooltip.callbacks = { title: c => `Woche ab ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; effChart.update();
-  const t = e.trend, word = t && { up: "Du bist schneller geworden", down: "Du bist langsamer geworden", flat: "Das ist etwa gleich geblieben" }[t.dir];
-  $("#effNote").innerHTML = `<p>${t ? `${word}: ${t.now} /km in den letzten vier Wochen, ${t.before} /km in den acht Wochen davor.` : "Für einen Trend fehlen noch lockere Läufe."}</p>
-    <details class="explain"><summary>Wie wird das gerechnet?</summary><div class="explain-body"><p>Es zählen nur lockere Läufe. Ihr Tempo wird auf Puls ${e.pulse} umgerechnet, deinen üblichen Puls dabei. Weiter oben heißt schneller.
-      Hitze und müde Beine drücken den Wert, deshalb zählt der Verlauf über Wochen und nicht der einzelne Punkt.</p></div></details>`;
+  o.plugins.tooltip.callbacks = { title: c => T`Week from ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; effChart.update();
+  const t = e.trend, word = t && { up: T`You have become faster`, down: T`You have become slower`, flat: T`This has stayed about the same` }[t.dir];
+  $("#effNote").innerHTML = `<p>${t ? T`${word}: ${t.now} /km over the last four weeks, ${t.before} /km in the eight weeks before.` : T`A trend needs a few more easy runs.`}</p>
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p></div></details>`;
 }
 function renderLongRuns(l) {
-  $("#longBox").innerHTML = l.available ? `<p>So viel Tempo hast du in der zweiten Hälfte bei gleichem Puls verloren. Unter ${l.steady} % gilt als stabil.</p>
+  $("#longBox").innerHTML = l.available ? `<p>${T`This is how much pace you lost in the second half at the same pulse. Below ${l.steady} % counts as steady.`}</p>
     <div class="rows">${l.rows.map(r => { const v = Math.max(0, r.drift), ok = v < l.steady;
-      return `<button class="row long-row" onclick="openDetail(${r.id})"><span class="grow"><b>${de(r.km)} km</b><br><span class="muted">${fmtDate(r.date)}, ${r.pace} /km${r.hr ? `, Puls ${r.hr}` : ""}</span></span>
-        <span class="drift ${ok ? "ok" : "warn"}"><i><u style="width:${Math.min(100, v * 10)}%"></u></i><b>${v < .5 ? "kein Verlust" : `${de(v.toFixed(1))} %`}</b></span></button>`; }).join("")}</div>
-    <details class="explain"><summary>Wie wird das gerechnet?</summary><div class="explain-body"><p>Meter pro Herzschlag in der ersten und zweiten Hälfte. Die ersten 10 Minuten und Pausen zählen nicht mit. Läufe ab 75 min und 12 km aus den letzten 12 Monaten.</p></div></details>`
-    : `<p class="muted">Dafür fehlen Läufe ab 75 min mit Pulsverlauf.</p>`;
+      return `<button class="row long-row" onclick="openDetail(${r.id})"><span class="grow"><b>${num(r.km)} km</b><br><span class="muted">${fmtDate(r.date)}, ${r.pace} /km${r.hr ? T`, pulse ${r.hr}` : ""}</span></span>
+        <span class="drift ${ok ? "ok" : "warn"}"><i><u style="width:${Math.min(100, v * 10)}%"></u></i><b>${v < .5 ? T`no loss` : `${num(v.toFixed(1))} %`}</b></span></button>`; }).join("")}</div>
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Metres per heartbeat in the first and second half. The first 10 minutes and breaks do not count. Runs of at least 75 min and 12 km from the last 12 months.`}</p></div></details>`
+    : `<p class="muted">${T`This needs runs of 75 min or more with a pulse curve.`}</p>`;
 }
 function renderCompare(c) {
-  $("#compareBox").innerHTML = c.available ? `<table><thead><tr><th></th><th class="num">Letzte ${c.days} Tage</th><th class="num">Vor einem Jahr</th><th class="num">Unterschied</th></tr></thead><tbody>
+  $("#compareBox").innerHTML = c.available ? `<table><thead><tr><th></th><th class="num">${T`Last ${c.days} days`}</th><th class="num">${T`A year ago`}</th><th class="num">${T`Difference`}</th></tr></thead><tbody>
     ${c.rows.map(r => `<tr><td>${r.label}</td><td class="num"><b>${r.now}</b></td><td class="num">${r.then}</td><td class="num delta ${r.good === true ? "good" : r.good === false ? "bad" : "muted"}">${r.delta}</td></tr>`).join("")}</tbody></table>
-    <p class="muted" style="margin-top:12px">${c.runs[0]} lockere Läufe gegen ${c.runs[1]} im gleichen Zeitraum des Vorjahres.</p>`
-    : `<p class="muted">Dafür braucht es mindestens fünf lockere Läufe in beiden Zeiträumen.</p>`;
+    <p class="muted" style="margin-top:12px">${T`${c.runs[0]} easy runs against ${c.runs[1]} in the same period last year.`}</p>`
+    : `<p class="muted">${T`This needs at least five easy runs in both periods.`}</p>`;
 }
 function renderZones(z) {
   const box = $("#zoneBox");
-  if (!z.available) { box.innerHTML = `<p class="muted">Noch keine Zonendaten.</p>`; return; }
+  if (!z.available) { box.innerHTML = `<p class="muted">${T`No zone data yet.`}</p>`; return; }
   box.innerHTML = `${zoneBar(z.pct, true)}${zoneTrio(z.easy, z.mid, z.hard)}
-    <p>${z.verdict}</p><p class="muted" style="margin-top:8px">${de(z.hours)} h ausgewertet, nach Herzfrequenz. Zone antippen zeigt die Läufe dazu.</p><div id="zoneResults"></div>`;
+    <p>${z.verdict}</p><p class="muted" style="margin-top:8px">${T`${num(z.hours)} h analysed, by heart rate. Tap a zone to see its runs.`}</p><div id="zoneResults"></div>`;
 }
 async function showZoneActivities(zone) {
   const el = $("#zoneResults"), acts = await api(`/api/zone/${zone}/activities`);
-  el.innerHTML = `<div class="week-detail-box"><h3>${acts.length ? `Läufe vor allem in Zone ${zone + 1}` : `Kein Lauf lag vor allem in Zone ${zone + 1}`}</h3><div class="rows">${acts.slice(0, 12).map(a =>
-    `<button class="row" onclick="openDetail(${a.id})"><span class="grow">${esc(a.name || "Lauf")}<br><span class="muted">${fmtDate(a.date)}, ${de(a.km)} km, ${fmtHMS(a.duration_s)}</span></span><span class="big">${a.pct} %</span></button>`).join("")}</div></div>`;
+  el.innerHTML = `<div class="week-detail-box"><h3>${acts.length ? T`Runs mostly in zone ${zone + 1}` : T`No run was mostly in zone ${zone + 1}`}</h3><div class="rows">${acts.slice(0, 12).map(a =>
+    `<button class="row" onclick="openDetail(${a.id})"><span class="grow">${esc(a.name || T`Run`)}<br><span class="muted">${fmtDate(a.date)}, ${num(a.km)} km, ${fmtHMS(a.duration_s)}</span></span><span class="big">${a.pct} %</span></button>`).join("")}</div></div>`;
 }
 
 function renderPredictions(p) {
   const box = $("#predBox");
   if (!p.supported) { box.innerHTML = `<p class="muted">${p.message}</p>`; return; }
   const best = p.potential, now = p.current, race = best || now, v = p.vo2, t = p.triathlon;
-  if (!race && !(t && t.available)) { box.innerHTML = `<p class="muted">${p.message || "Keine Daten."}</p>`; return; }
+  if (!race && !(t && t.available)) { box.innerHTML = `<p class="muted">${p.message || T`No data.`}</p>`; return; }
   let html = "";
   if (race) {
     const at = (src, lab) => src?.predictions.find(x => x.label === lab);
-    html += `<table><thead><tr><th>Distanz</th>${best ? `<th class="num">Bestzeiten</th><th class="num wide">Tempo</th>` : ""}${now ? `<th class="num"><span class="wide">Letzte </span>${p.window}</th>` : ""}${v ? `<th class="num">Obergrenze</th>` : ""}</tr></thead><tbody>
+    html += `<table><thead><tr><th>${T`Distance`}</th>${best ? `<th class="num">${T`Best times`}</th><th class="num wide">${T`Pace`}</th>` : ""}${now ? `<th class="num"><span class="wide">${T`Last`}</span>${p.window}</th>` : ""}${v ? `<th class="num">${T`Upper limit`}</th>` : ""}</tr></thead><tbody>
       ${race.predictions.map(x => `<tr><td>${x.label}</td>${best ? `<td class="num"><b>${fmtHMS(x.time_s)}</b></td><td class="num wide">${x.pace}</td>` : ""}
         ${now ? `<td class="num">${fmtHMS(at(now, x.label)?.time_s)}</td>` : ""}${v ? `<td class="num muted">${fmtHMS(at(v, x.label)?.time_s)}</td>` : ""}</tr>`).join("")}</tbody></table>
       <ul class="plain-list muted" style="margin-top:14px">
-        ${best ? `<li><b>Bestzeiten:</b> hochgerechnet aus deinen schnellsten Abschnitten aller Jahre, ${best.basis.from}. Damit rechnet auch der Plan.</li>` : ""}
-        ${now ? `<li><b>Letzte ${p.window}:</b> ${now.basis.from}. Das waren Trainingsläufe. Im Rennen bist du schneller, solange du hier nicht voll gelaufen bist.</li>` : ""}
-        ${v ? `<li><b>Obergrenze:</b> was deine VO₂max von ${de(v.value)} bei perfekter Ausdauer hergibt.</li>` : ""}</ul>`;
+        ${best ? `<li>${T`<b>Best times:</b> projected from your fastest segments of all years, ${best.basis.from}. The plan uses these too.`}</li>` : ""}
+        ${now ? `<li>${T`<b>Last ${p.window}:</b> ${now.basis.from}. These were training runs. You will be faster in a race unless you went all out here.`}</li>` : ""}
+        ${v ? `<li>${T`<b>Upper limit:</b> what your VO₂max of ${num(v.value)} allows with perfect endurance.`}</li>` : ""}</ul>`;
   }
   if (p.form_trend && p.form_trend.available)
-    html += `<p class="muted" style="margin-top:10px">Ø Tempo der letzten 4 Wochen: ${p.form_trend.recent_pace} /km, davor ${p.form_trend.prev_pace} /km.</p>`;
-  if (t && t.available) html += `<details class="explain"><summary>Triathlon-Zeiten</summary><table style="margin-top:8px"><thead><tr><th>Distanz</th><th class="num">Gesamt</th><th class="num wide">Schwimmen</th><th class="num wide">Rad</th><th class="num wide">Lauf</th></tr></thead><tbody>
+    html += `<p class="muted" style="margin-top:10px">${T`Avg pace of the last 4 weeks: ${p.form_trend.recent_pace} /km, before that ${p.form_trend.prev_pace} /km.`}</p>`;
+  if (t && t.available) html += `<details class="explain"><summary>${T`Triathlon times`}</summary><table style="margin-top:8px"><thead><tr><th>${T`Distance`}</th><th class="num">${T`Total`}</th><th class="num wide">${T`Swimming`}</th><th class="num wide">${T`Cycling`}</th><th class="num wide">${T`Run`}</th></tr></thead><tbody>
       ${t.predictions.map(x => { const L = x.legs, miss = x.missing && x.missing.length;
-        return `<tr><td>${x.label}</td><td class="num">${miss ? `<span class="muted">fehlt: ${x.missing.join(", ")}</span>` : `<b>${fmtHMS(x.total_s)}</b>`}</td><td class="num wide">${L.swim ? fmtHMS(L.swim) : ""}</td><td class="num wide">${L.bike ? fmtHMS(L.bike) : ""}</td><td class="num wide">${L.run ? fmtHMS(L.run) : ""}</td></tr>`; }).join("")}</tbody></table>
+        return `<tr><td>${x.label}</td><td class="num">${miss ? `<span class="muted">${T`missing: ${x.missing.join(", ")}`}</span>` : `<b>${fmtHMS(x.total_s)}</b>`}</td><td class="num wide">${L.swim ? fmtHMS(L.swim) : ""}</td><td class="num wide">${L.bike ? fmtHMS(L.bike) : ""}</td><td class="num wide">${L.run ? fmtHMS(L.run) : ""}</td></tr>`; }).join("")}</tbody></table>
       <p class="muted" style="margin-top:8px">${[t.missing_note, t.note].filter(Boolean).join(" ")}</p></details>`;
   box.innerHTML = html;
 }
 function renderBests(bests) {
-  $("#bestsBox").innerHTML = bests.length ? bests.map(b => `<button class="row" onclick="openDetail(${b.id})"><span class="grow">${b.label}<br><span class="muted">${fmtDate(b.date)}, ${b.detail.replace(" (beste Teilstrecke)", "")}</span></span>
-    <span class="big">${de(b.value)}</span></button>`).join("") : `<p class="muted">Keine Bestleistungen.</p>`;
+  $("#bestsBox").innerHTML = bests.length ? bests.map(b => `<button class="row" onclick="openDetail(${b.id})"><span class="grow">${b.label}<br><span class="muted">${fmtDate(b.date)}, ${b.detail}</span></span>
+    <span class="big">${num(b.value)}</span></button>`).join("") : `<p class="muted">${T`No personal bests.`}</p>`;
 }
 
-// ---------- karte ----------
+// ---------- map ----------
 function ensureMap() {
   if (map) return;
   map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([51.2, 10.4], 6);
@@ -741,7 +746,7 @@ function ensureMap() {
   // keyless OpenStreetMap tiles, desaturated via CSS (.leaflet-tile-pane) so the
   // colourful heatmap keeps its contrast
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    { maxZoom: 19, attribution: "© OpenStreetMap-Mitwirkende" }).addTo(map);
+    { maxZoom: 19, attribution: T`© OpenStreetMap contributors` }).addTo(map);
 }
 async function loadMap() {
   try { await needMap(); } catch (e) { $("#mapMsg").textContent = e.message; return; }
@@ -750,9 +755,9 @@ async function loadMap() {
   const data = await api(`/api/routes?sport=${mapSportF}&weeks=${weeks}`);
   const away = drawHeat(data.routes) || 0;
   $("#mapMsg").innerHTML = data.total === 0
-    ? "Noch keine Strecken da. „Neue Strecken laden“ holt sie von Garmin."
-    : `${data.count} Strecken.`
-      + (away ? ` ${away} davon liegen weiter weg, zoom raus, um sie zu sehen.` : "");
+    ? T`No routes yet. “Load new routes” gets them from Garmin.`
+    : T`${data.count} routes.`
+      + (away ? T` ${away} of them are further away, zoom out to see them.` : "");
 }
 let routeLayer;
 function drawHeat(routes) {
@@ -769,7 +774,7 @@ function drawHeat(routes) {
   routes.forEach(r => {
     if (!r.points || r.points.length < 2) return;
     const pl = L.polyline(r.points, { color: col(r.sport), weight: 2, opacity: 0.12 });
-    pl.bindTooltip(`<b>${r.name || (r.sport === "bike" ? "Radfahrt" : "Lauf")}</b> · ${fmtDate(r.date)}<br>${r.km} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
+    pl.bindTooltip(`<b>${r.name || (r.sport === "bike" ? T`Ride` : T`Run`)}</b> · ${fmtDate(r.date)}<br>${r.km} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
     pl.on("mouseover", () => pl.setStyle({ opacity: 0.95, weight: 4 }));
     pl.on("mouseout", () => pl.setStyle({ opacity: 0.12, weight: 2 }));
     pl.on("click", () => openDetail(r.id));
@@ -800,10 +805,10 @@ $("#mapHorizon").onchange = () => loadMap();
 $("#loadRoutesBtn").onclick = async () => {
   const btn = $("#loadRoutesBtn"); btn.disabled = true;
   const weeks = +$("#mapHorizon").value;
-  $("#mapMsg").textContent = "Strecken werden geladen, das kann dauern …";
+  $("#mapMsg").textContent = T`Loading routes, this can take a while …`;
   try {
     const r = await api("/api/routes/sync", { method: "POST", body: JSON.stringify({ sport: mapSportF, days: weeks ? weeks * 7 : 0, limit: 150 }) });
-    $("#mapMsg").textContent = `${r.fetched} neue Strecken.` + (r.remaining ? ` ${r.remaining} fehlen noch, dafür noch einmal laden.` : "");
+    $("#mapMsg").textContent = T`${r.fetched} new routes.` + (r.remaining ? T` ${r.remaining} are still missing, load again to get them.` : "");
     await loadMap();
   } catch (e) { $("#mapMsg").innerHTML = `<span class="msg err">${e.message}</span>`; }
   finally { btn.disabled = false; }
@@ -815,8 +820,8 @@ async function openDetail(id) {
   detailCharts.forEach(c => c.destroy()); detailCharts = []; detailId = id;
   const d = await api(`/api/activity/${id}`).catch(e => ({ error: e.message }));
   if (detailId !== id) return;
-  if (d.error) { toast("Die Aktivität ließ sich nicht laden. Versuch es noch einmal."); return; }
-  const big = [[d.distance_km ? `${de(d.distance_km)} km` : "", "Distanz"], [fmtHMS(d.duration_s), "Zeit"], [d.pace ? de(d.pace) : "", "Tempo"]]
+  if (d.error) { toast(T`The activity could not be loaded. Please try again.`); return; }
+  const big = [[d.distance_km ? `${num(d.distance_km)} km` : "", T`Distance`], [fmtHMS(d.duration_s), T`Time`], [d.pace ? num(d.pace) : "", T`Pace`]]
     .filter(x => x[0]).map(([v, k]) => `<div><b>${v}</b><span>${k}</span></div>`).join("");
   const cells = xs => `<div class="metric-grid">${xs.map(([k, v]) => `<div class="metric-cell"><span>${k}</span><b>${v}</b></div>`).join("")}</div>`;
   const zones = (z, label) => {
@@ -826,26 +831,26 @@ async function openDetail(id) {
   };
   const chart = (cid, t) => `<div class="chart-cap">${t}</div><div class="chart-box"><canvas id="${cid}"></canvas></div>`;
   const splits = Object.entries(d.fastest_splits);
-  $("#detailContent").innerHTML = `<div class="muted">${[fmtDate(d.date), TYPE_LABEL[d.sub_type] || SPORT_LABEL[d.sport], d.location].filter(Boolean).map(esc).join(", ")}${d.is_pr ? ", persönliche Bestleistung" : ""}</div>
+  $("#detailContent").innerHTML = `<div class="muted">${[fmtDate(d.date), TYPE_LABEL[d.sub_type] || SPORT_LABEL[d.sport], d.location].filter(Boolean).map(esc).join(", ")}${d.is_pr ? T`, personal best` : ""}</div>
     <h2>${esc(d.name || SPORT_LABEL[d.sport])}</h2>
     <div class="detail-big">${big}</div><div id="detailLegs"></div>
-    <div id="detailSeries" class="${d.distance_km ? "waiting" : ""}">${d.distance_km ? `<h3>Verlauf</h3><p class="muted" role="status">Verlauf wird von Garmin geladen …</p>` : ""}</div>
-    ${zones(d.hr_zones, "Pulszonen")}${d.has_power_zones ? zones(d.power_zones, "Leistungszonen") : ""}
-    ${splits.length ? `<h3>Schnellste Abschnitte</h3>${cells(splits)}` : ""}
-    ${d.metrics.length ? `<h3>Alle Werte</h3>${cells(d.metrics.map(m => [m.label, `${de(m.value)}${m.unit ? " " + m.unit : ""}`]))}` : ""}`;
+    <div id="detailSeries" class="${d.distance_km ? "waiting" : ""}">${d.distance_km ? `<h3>${T`Over time`}</h3><p class="muted" role="status">${T`Loading the curves from Garmin …`}</p>` : ""}</div>
+    ${zones(d.hr_zones, T`Heart rate zones`)}${d.has_power_zones ? zones(d.power_zones, T`Power zones`) : ""}
+    ${splits.length ? `<h3>${T`Fastest segments`}</h3>${cells(splits)}` : ""}
+    ${d.metrics.length ? `<h3>${T`All values`}</h3>${cells(d.metrics.map(m => [m.label, `${num(m.value)}${m.unit ? " " + m.unit : ""}`]))}` : ""}`;
   $("#detailModal").classList.remove("hidden");
   $("#detailModal").scrollTop = 0; $("#detailModal .modal-card").scrollTop = 0;
   // the window is open at once; curves and the parts of a triathlon may have to come from Garmin first
   if (d.sport === "multi") api(`/api/activity/${id}/legs`).then(lg => {
-    if (detailId === id && lg.legs?.length) $("#detailLegs").innerHTML = `<h3>Disziplinen</h3><table><tbody>${lg.legs.map(l => `<tr><td><span class="act-name">${sportIcon(l.sport)}${l.label}</span></td>
-        <td class="num">${l.distance_km != null ? de(l.distance_km) + " km" : ""}</td><td class="num"><b>${fmtHMS(l.duration_s)}</b></td><td class="num wide">${l.pace || ""}</td><td class="num wide">${l.avg_hr ? l.avg_hr + " bpm" : ""}</td></tr>`).join("")}</tbody></table>`;
+    if (detailId === id && lg.legs?.length) $("#detailLegs").innerHTML = `<h3>${T`Disciplines`}</h3><table><tbody>${lg.legs.map(l => `<tr><td><span class="act-name">${sportIcon(l.sport)}${l.label}</span></td>
+        <td class="num">${l.distance_km != null ? num(l.distance_km) + " km" : ""}</td><td class="num"><b>${fmtHMS(l.duration_s)}</b></td><td class="num wide">${l.pace || ""}</td><td class="num wide">${l.avg_hr ? l.avg_hr + " bpm" : ""}</td></tr>`).join("")}</tbody></table>`;
   }).catch(() => {});
   if (!d.distance_km) return;
   const series = await api(`/api/activity/${id}/series`).catch(() => null);
   if (detailId !== id) return;
   const box = $("#detailSeries"), ok = series?.available && series.distance_km?.length > 3;
   box.classList.remove("waiting");
-  box.innerHTML = ok ? `<h3>Verlauf</h3>${chart("scPace", d.sport === "bike" ? "Geschwindigkeit" : "Tempo")}${chart("scHr", "Puls")}${series.power ? chart("scPw", "Leistung") : ""}${series.elevation ? chart("scEl", "Höhe") : ""}` : "";
+  box.innerHTML = ok ? `<h3>${T`Over time`}</h3>${chart("scPace", d.sport === "bike" ? T`Speed` : T`Pace`)}${chart("scHr", T`Pulse`)}${series.power ? chart("scPw", T`Power`) : ""}${series.elevation ? chart("scEl", T`Elevation`) : ""}` : "";
   if (ok) needChart().then(() => { if (detailId === id) drawSeriesCharts(d, series); }).catch(e => toast(e.message));
 }
 function drawSeriesCharts(d, s) {
@@ -855,7 +860,7 @@ function drawSeriesCharts(d, s) {
     Object.assign(scales.x, { type: "linear", max: s.distance_km[s.distance_km.length - 1] }); scales.x.ticks.callback = v => Number.isInteger(v) ? v + " km" : "";
     Object.assign(scales.y, y, { ticks: { ...scales.y.ticks, ...(y.ticks || {}) } });
     detailCharts.push(new Chart(el, { type: "line", data: { labels: s.distance_km, datasets: [{ data, borderColor: color, tension: .25, borderWidth: 1.8, pointRadius: 0, spanGaps: true }] },
-      options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { title: c => de((+c[0].parsed.x).toFixed(1)) + " km", label } } }, scales } }));
+      options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { title: c => num((+c[0].parsed.x).toFixed(1)) + " km", label } } }, scales } }));
   };
   const col = SPORT_COLOR[d.sport] || SPORT_COLOR.run;
   if (d.sport !== "bike") {
@@ -864,7 +869,7 @@ function drawSeriesCharts(d, s) {
     const lo = Math.floor(q(.005) / 30) * 30, hi = Math.ceil(q(.97) / 30) * 30 + 30;
     mk("scPace", s.pace, col, c => fmtPaceS(c.parsed.y) + " /km", { reverse: true, min: lo, max: hi, ticks: { stepSize: hi - lo > 180 ? 60 : 30, maxTicksLimit: 8, callback: x => fmtPaceS(x) } });
   }
-  else mk("scPace", s.pace.map(p => p ? 3600 / p : null), col, c => de(c.parsed.y.toFixed(1)) + " km/h");
+  else mk("scPace", s.pace.map(p => p ? 3600 / p : null), col, c => num(c.parsed.y.toFixed(1)) + " km/h");
   mk("scHr", s.hr, css("--accent-text") || css("--accent"), c => c.parsed.y + " bpm");
   if (s.power) mk("scPw", s.power, SPORT_COLOR.strength, c => c.parsed.y + " W");
   if (s.elevation) mk("scEl", s.elevation, css("--muted"), c => Math.round(c.parsed.y) + " m");
@@ -872,25 +877,29 @@ function drawSeriesCharts(d, s) {
 $("#modalClose").onclick = () => { detailId = null; $("#detailModal").classList.add("hidden"); detailCharts.forEach(c => c.destroy()); detailCharts = []; };
 $("#detailModal").onclick = e => { if (e.target.id === "detailModal") $("#modalClose").onclick(); };
 
+// ---------- language switch ----------
+$("#langSeg").innerHTML = Object.entries(I18N.names).map(([k, name]) => `<button data-l="${k}" lang="${k}" class="${k === I18N.lang ? "active" : ""}">${name}</button>`).join("");
+segInit("#langSeg", "l", async l => { if (l === I18N.lang) return; await api("/api/language", { method: "POST", body: JSON.stringify({ language: l }) }); location.reload(); });
+
 // ---------- login / sync ----------
 $("#loginForm").onsubmit = async e => {
-  e.preventDefault(); const msg = $("#loginMsg"); msg.className = "msg"; msg.textContent = "Anmeldung läuft …";
+  e.preventDefault(); const msg = $("#loginMsg"); msg.className = "msg"; msg.textContent = T`Signing in …`;
   const fd = new FormData(e.target);
   try {
     const r = await api("/api/login", { method: "POST", body: JSON.stringify({ email: fd.get("email"), password: fd.get("password") }) });
-    if (r.status === "needs_mfa") { $("#mfaBox").classList.remove("hidden"); msg.textContent = "Garmin hat dir einen Code geschickt."; }
-    else { msg.textContent = ""; toast("Verbunden. Oben rechts kannst du jetzt synchronisieren."); refreshStatus(); }
+    if (r.status === "needs_mfa") { $("#mfaBox").classList.remove("hidden"); msg.textContent = T`Garmin has sent you a code.`; }
+    else { msg.textContent = ""; toast(T`Connected. You can sync now, at the top right.`); refreshStatus(); }
   } catch (err) { msg.className = "msg err"; msg.textContent = err.message; }
 };
 $("#mfaSubmit").onclick = async () => { const msg = $("#loginMsg");
   try { await api("/api/mfa", { method: "POST", body: JSON.stringify({ code: $("#mfaCode").value }) });
-    msg.textContent = ""; $("#mfaBox").classList.add("hidden"); toast("Verbunden. Oben rechts kannst du jetzt synchronisieren."); refreshStatus();
+    msg.textContent = ""; $("#mfaBox").classList.add("hidden"); toast(T`Connected. You can sync now, at the top right.`); refreshStatus();
   } catch (err) { msg.className = "msg err"; msg.textContent = err.message; } };
 async function runSync(body, btn) {
-  btn.disabled = true; btn.classList.add("spin"); toast("Aktivitäten werden geladen …", 0);
+  btn.disabled = true; btn.classList.add("spin"); toast(T`Loading activities …`, 0);
   try {
     const r = await api("/api/sync", { method: "POST", body: JSON.stringify(body) });
-    toast(r.fetched ? `${r.fetched} Aktivitäten geladen, davon ${r.runs} Läufe und ${r.bikes} Radfahrten.` : "Keine neuen Aktivitäten.");
+    toast(r.fetched ? T`${r.fetched} activities loaded, including ${r.runs} runs and ${r.bikes} rides.` : T`No new activities.`);
     await refreshStatus(); loadDashboard();
     if (activeTab === "events") loadEvents(); else if (activeTab === "analyse") loadAnalyse();
   } catch (err) { toast(err.message, 9000); }
@@ -899,43 +908,41 @@ async function runSync(body, btn) {
 $("#syncNewBtn").onclick = e => runSync({ since_last: true }, e.currentTarget);
 $("#syncBtn").onclick = e => runSync({ days: +$("#syncDays").value }, e.currentTarget);
 $("#logoutBtn").onclick = async () => { await api("/api/logout", { method: "POST" }); refreshStatus(); };
-$("#importBtn").onclick = async () => { const msg = $("#importMsg"); msg.className = "msg"; msg.textContent = "Import läuft …";
+$("#importBtn").onclick = async () => { const msg = $("#importMsg"); msg.className = "msg"; msg.textContent = T`Importing …`;
   try { const r = await api("/api/import", { method: "POST", body: JSON.stringify({ folder: $("#importFolder").value }) });
-    msg.className = "msg ok"; msg.textContent = `${r.fetched} Aktivitäten importiert.`; await refreshStatus(); loadDashboard();
+    msg.className = "msg ok"; msg.textContent = T`${r.fetched} activities imported.`; await refreshStatus(); loadDashboard();
   } catch (err) { msg.className = "msg err"; msg.textContent = err.message; } };
 
 // ---------- ideal-week config editor ----------
-// opts.event → show the run ramp; opts.weeks → plan weeks for the "ab Woche" picker
+// opts.event → show the run ramp; opts.weeks → plan weeks for the "from week" picker
 function cfgEditorHTML(cfg, opts = {}) {
   const row = (k, label, min, max, val) => `<label class="cfg-row">${label}: <b>${val}</b>
     <input type="range" min="${min}" max="${max}" value="${val}" data-cfg="${k}"
       oninput="this.parentElement.querySelector('b').textContent=this.value; cfgCapacity(this)"></label>`;
   const s = cfg.sessions || {};
   const ld = +(cfg.long_day ?? 6);
-  let html = row("hours", "Stunden pro Woche", 3, 20, cfg.weekly_hours ?? 8)
-    + row("run", "Läufe", 0, 6, s.run ?? 2)
-    + row("bike", "Rad", 0, 6, s.bike ?? 2)
-    + row("swim", "Schwimmen", 0, 4, s.swim ?? 1)
-    + row("strength", "Kraft", 0, 2, Math.min(2, s.strength ?? 1))
-    + row("rest", "Pausentage", 1, 4, cfg.rest_days ?? 1)
-    + `<label class="cfg-row">Longrun-Tag
-        <select data-cfg="long_day"><option value="6" ${ld === 6 ? "selected" : ""}>Sonntag</option>
-          <option value="5" ${ld === 5 ? "selected" : ""}>Samstag</option></select></label>`;
+  let html = row("hours", T`Hours per week`, 3, 20, cfg.weekly_hours ?? 8)
+    + row("run", T`Runs`, 0, 6, s.run ?? 2)
+    + row("bike", T`Cycling`, 0, 6, s.bike ?? 2)
+    + row("swim", T`Swimming`, 0, 4, s.swim ?? 1)
+    + row("strength", T`Strength`, 0, 2, Math.min(2, s.strength ?? 1))
+    + row("rest", T`Rest days`, 1, 4, cfg.rest_days ?? 1)
+    + `<label class="cfg-row">${T`Long run day`}
+        <select data-cfg="long_day"><option value="6" ${ld === 6 ? "selected" : ""}>${T`Sunday`}</option>
+          <option value="5" ${ld === 5 ? "selected" : ""}>${T`Saturday`}</option></select></label>`;
   if (opts.event) {
     const to = +(cfg.run_ramp_to || 0), frm = String(cfg.run_ramp_from || "build");
     const opt = (v, t) => `<option value="${v}" ${frm === String(v) ? "selected" : ""}>${t}</option>`;
-    html += `<label class="cfg-row">Läufe später: <b>${to > (s.run ?? 0) ? to : "keine"}</b>
+    html += `<label class="cfg-row">${T`Runs later`}: <b>${to > (s.run ?? 0) ? to : T`none`}</b>
         <input type="range" min="0" max="6" value="${to}" data-cfg="ramp_to"
           oninput="const r=+this.closest('.cfg-grid').querySelector('[data-cfg=run]').value;
-                   this.parentElement.querySelector('b').textContent=(+this.value>r?this.value:'keine'); cfgCapacity(this)"></label>
-      <label class="cfg-row">Mehr Läufe ab
-        <select data-cfg="ramp_from" onchange="cfgCapacity(this)">${opt("build", "Beginn Build-Phase")}${opt("peak", "Beginn Peak-Phase")}
-          ${(opts.weeks || []).map(w => opt(w.week, `Woche ${w.week} · ${fmtDateShort(w.date)} · ${w.phase}${w.deload ? " · Entlastung" : ""}`)).join("")}</select></label>`;
+                   this.parentElement.querySelector('b').textContent=(+this.value>r?this.value:tx('none')); cfgCapacity(this)"></label>
+      <label class="cfg-row">${T`More runs from`}
+        <select data-cfg="ramp_from" onchange="cfgCapacity(this)">${opt("build", T`Start of the build phase`)}${opt("peak", T`Start of the peak phase`)}
+          ${(opts.weeks || []).map(w => opt(w.week, T`Week ${w.week} · ${fmtDateShort(w.date)} · ${w.phase}${w.deload ? T` · recovery` : ""}`)).join("")}</select></label>`;
   }
   return html + `<div class="cfg-cap" data-cap>${capacityText(cfg, opts.event)}</div>
-    <div class="cfg-note muted">Pro Woche plant der Trainer eine harte Laufeinheit und, wenn Rad dabei ist, eine harte auf der Rolle.
-      In Entlastungswochen entfällt die harte Laufeinheit.
-      Kraft einmal heißt eine große Einheit mit mindestens 45 min an einem eigenen Tag. Bei zweimal kommt eine kleine als zweite Einheit an einem Trainingstag dazu, die ausfallen darf.</div>`;
+    <div class="cfg-note muted">${T`Each week the plan has one hard run and, if you cycle, one hard session on the trainer. In recovery weeks the hard run is left out. Strength once a week means one big session of at least 45 min on its own day. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
 }
 // what fits into the week — and what silently falls off if it doesn't
 function capacityText(cfg, isEvent) {
@@ -943,16 +950,16 @@ function capacityText(cfg, isEvent) {
   const train = 7 - (cfg.rest_days ?? 1);
   const check = (runs, label) => {
     const own = runs + (s.bike || 0) + (s.swim || 0), total = own + Math.min(1, s.strength || 0);   // small strength needs no day
-    if (own === train && total > train) return `<span class="cap-ok">${label}${own} Einheiten passen auf ${train} Trainingstage. Kraft groß kommt als zweite Einheit dazu.</span>`;
-    if (total <= train) return `<span class="cap-ok">${label}${total} Einheiten passen auf ${train} Trainingstage.</span>`;
-    const order = [...Array(s.swim || 0).fill("Schwimmen"),
-      ...Array(Math.max(0, (s.bike || 0) - 1)).fill("lockeres Rad"), ...Array(Math.max(0, runs - 2)).fill("lockerer Lauf")];
+    if (own === train && total > train) return `<span class="cap-ok">${label}${T`${own} sessions fit on ${train} training days. Big strength is added as a second session.`}</span>`;
+    if (total <= train) return `<span class="cap-ok">${label}${T`${total} sessions fit on ${train} training days.`}</span>`;
+    const order = [...Array(s.swim || 0).fill(T`Swimming`),
+      ...Array(Math.max(0, (s.bike || 0) - 1)).fill(T`easy ride`), ...Array(Math.max(0, runs - 2)).fill(T`easy run`)];
     const drop = order.slice(0, own - train);
-    return `<span class="cap-warn">${label}${own} Einheiten sind zu viel für ${train} Trainingstage. Es fällt weg: <b>${drop.join(", ") || "eine Einheit"}</b>. Mit einem Pausentag weniger passt es.</span>`;
+    return `<span class="cap-warn">${label}${T`${own} sessions are too many for ${train} training days. This will be dropped: <b>${drop.join(", ") || T`one session`}</b>. One rest day less and it fits.`}</span>`;
   };
   let out = check(s.run || 0, "");
   const to = +(cfg.run_ramp_to || 0);
-  if (isEvent && to > (s.run || 0)) out += `<br>${check(to, `ab Steigerung (${to} Läufe): `)}`;
+  if (isEvent && to > (s.run || 0)) out += `<br>${check(to, T`after the increase (${to} runs):`)}`;
   return out;
 }
 function cfgCapacity(el) {
@@ -977,7 +984,7 @@ async function initConfigEditors() {
 $("#saveWeekCfg").onclick = async () => {
   const msg = $("#weekCfgMsg");
   await api("/api/week-config", { method: "POST", body: JSON.stringify(readCfg($("#weekCfgEditor"))) });
-  msg.className = "msg inline ok"; msg.textContent = "Gespeichert.";
+  msg.className = "msg inline ok"; msg.textContent = T`Saved.`;
   loadDashboard();
 };
 function setDistFromPreset(sel) {
@@ -1012,11 +1019,11 @@ $("#eventForm").onsubmit = async e => {
 };
 async function loadEvents(showId) {
   const evs = await api("/api/events"), list = $("#eventList");
-  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">Noch kein Event angelegt.</p>`; $("#planView").innerHTML = ""; $("#newEvent").open = true; return; }
+  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">${T`No event yet.`}</p>`; $("#planView").innerHTML = ""; $("#newEvent").open = true; return; }
   const today = new Date();
   list.innerHTML = evs.map(ev => { const days = Math.ceil((new Date(ev.date) - today) / 864e5);
-    return `<div class="row">${sportIcon(ev.sport === "tri" ? "multi" : ev.sport)}<span class="grow"><b>${esc(ev.name)}</b><br><span class="muted">${fmtDate(ev.date)}, ${days >= 0 ? `in ${days} Tagen` : "vorbei"}</span></span>
-      ${evs.length > 1 ? `<button class="ghost sm" onclick="showPlan(${ev.id}); scrollTo({top:0})">Plan zeigen</button>` : ""}<button class="quiet sm" onclick="delEvent(${ev.id}, this)">Löschen</button></div>`; }).join("");
+    return `<div class="row">${sportIcon(ev.sport === "tri" ? "multi" : ev.sport)}<span class="grow"><b>${esc(ev.name)}</b><br><span class="muted">${fmtDate(ev.date)}, ${days >= 0 ? T`in ${days} days` : T`over`}</span></span>
+      ${evs.length > 1 ? `<button class="ghost sm" onclick="showPlan(${ev.id}); scrollTo({top:0})">${T`Show plan`}</button>` : ""}<button class="quiet sm" onclick="delEvent(${ev.id}, this)">${T`Delete`}</button></div>`; }).join("");
   // show the requested event's plan (e.g. just created), else the nearest upcoming
   const target = (showId && evs.find(e => e.id === showId))
     || evs.filter(e => new Date(e.date) >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -1024,11 +1031,11 @@ async function loadEvents(showId) {
 }
 // second click confirms: a plan with all its settings is gone after this
 async function delEvent(id, btn) {
-  if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = "Wirklich löschen?"; btn.style.color = "var(--risk)"; setTimeout(() => { delete btn.dataset.sure; btn.textContent = "Löschen"; btn.style.color = ""; }, 4000); return; }
+  if (!btn.dataset.sure) { btn.dataset.sure = 1; btn.textContent = T`Really delete?`; btn.style.color = "var(--risk)"; setTimeout(() => { delete btn.dataset.sure; btn.textContent = T`Delete`; btn.style.color = ""; }, 4000); return; }
   await api(`/api/events/${id}`, { method: "DELETE" }); loadEvents(); loadDashboard().catch(() => {});
 }
 
-const distName = km => ({ 5: "5 km", 10: "10 km", 21.0975: "Halbmarathon", 42.195: "Marathon" }[km] || `${de(km)} km`);
+const distName = km => ({ 5: "5 km", 10: "10 km", 21.0975: T`Half marathon`, 42.195: "Marathon" }[km] || `${num(km)} km`);
 let planReqSeq = 0;
 async function showPlan(id) {
   const seq = ++planReqSeq;
@@ -1040,29 +1047,29 @@ async function showPlan(id) {
   const days = Math.ceil((new Date(ev.date) - new Date()) / 864e5);
   let phase = null;
   const line = p.weeks.map((w, i) => {
-    const head = w.phase !== phase ? `<div class="phase"><h2>${w.phase}</h2><span class="muted">${p.weeks.filter(x => x.phase === w.phase).length} Wochen</span></div>` : "";
+    const head = w.phase !== phase ? `<div class="phase"><h2>${w.phase}</h2><span class="muted">${T`${p.weeks.filter(x => x.phase === w.phase).length} weeks`}</span></div>` : "";
     phase = w.phase;
     const past = p.weeks.findIndex(x => x.current) > i;
-    const key = w.is_race_week ? "Rennwoche" : [w.deload ? "Entlastungswoche" : "", w.ramp_start ? `ab jetzt ${w.runs} Läufe` : "", ...w.key.map(k => k.title.replace(/^Rad – /, "Rad: "))].filter(Boolean).join(", ");
+    const key = w.is_race_week ? T`Race week` : [w.deload ? T`Recovery week` : "", w.ramp_start ? T`${w.runs} runs from now on` : "", ...w.key.map(k => k.title.replace(/^(Rad|Bike) – /, "$1: "))].filter(Boolean).join(", ");
     return `${head}<div class="stop ${past ? "done" : ""} ${w.current ? "current" : ""} ${w.deload ? "deload" : ""}">
       <button class="stop-row" aria-expanded="false" onclick="toggleStop(this)">
-        <span class="stop-w"><b>Woche ${w.week}</b><span>${w.current ? "diese Woche" : `ab ${fmtDateShort(w.date)}`}</span></span>
-        <span class="vol" style="--v:${(w.hours / maxH).toFixed(3)}"><i></i>${de(w.hours)} h</span>
-        <span class="stop-long">${w.long ? `${w.long.km} km<small> am Stück</small>` : ""}</span>
-        <span class="stop-key">${key}${w.started ? `${key ? ". " : ""}${w.done_count} von ${w.sessions} erledigt` : ""}</span>${ic("chev")}</button>
+        <span class="stop-w"><b>${T`Week ${w.week}`}</b><span>${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}</span></span>
+        <span class="vol" style="--v:${(w.hours / maxH).toFixed(3)}"><i></i>${num(w.hours)} h</span>
+        <span class="stop-long">${w.long ? `${w.long.km} km<small>${T` in one go`}</small>` : ""}</span>
+        <span class="stop-key">${key}${w.started ? `${key ? ". " : ""}${T`${w.done_count} of ${w.sessions} done`}` : ""}</span>${ic("chev")}</button>
       <div class="stop-days hidden">${w.sessions_list.map(s => `<div class="sess ${s.done ? "is-done" : ""}"><span class="dow">${s.second ? "" : s.day}</span>${sportIcon(s.sport, s.rest ? "rest" : s.kind)}
-        <div>${s.rest ? `<span class="muted">Ruhetag</span>` : `<b>${esc(s.title.replace(/^Rad – /, ""))}</b> <span class="muted">${[s.dist, s.dur].filter(Boolean).join(", ")}</span><p>${cap(s.text || "")}</p>`}</div></div>`).join("")}</div></div>`;
+        <div>${s.rest ? `<span class="muted">${T`Rest day`}</span>` : `<b>${esc(shortTitle(s))}</b> <span class="muted">${[s.dist, s.dur].filter(Boolean).join(", ")}</span><p>${cap(s.text || "")}</p>`}</div></div>`).join("")}</div></div>`;
   }).join("");
   view.innerHTML = `<div class="plan-top">
-      <div><h1>${esc(ev.name)}</h1><p class="meta">${fmtDate(ev.date)}, ${ev.sport === "run" ? distName(ev.target_distance_km) : `${SPORT_LABEL[ev.sport]}, ${de(ev.target_distance_km)} km`}${ev.goal_time_s ? `, Ziel ${fmtHMS(ev.goal_time_s)}` : ""}</p></div>
-      ${days >= 0 ? `<div class="plan-days"><b>${days}</b><span>Tage noch</span></div>` : ""}</div>
-    ${rec ? `<details class="fold"><summary><span>Ziel: <span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${[...rec.reasons, ...rec.actions].map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
+      <div><h1>${esc(ev.name)}</h1><p class="meta">${fmtDate(ev.date)}, ${ev.sport === "run" ? distName(ev.target_distance_km) : `${SPORT_LABEL[ev.sport]}, ${num(ev.target_distance_km)} km`}${ev.goal_time_s ? T`, goal ${fmtHMS(ev.goal_time_s)}` : ""}</p></div>
+      ${days >= 0 ? `<div class="plan-days"><b>${days}</b><span>${T`days to go`}</span></div>` : ""}</div>
+    ${rec ? `<details class="fold"><summary><span>${T`Goal:`}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${[...rec.reasons, ...rec.actions].map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
     ${racePrepHTML(p.race_prep, false)}
-    <details class="fold"><summary>Trainingswoche einstellen</summary>
+    <details class="fold"><summary>${T`Set up your training week`}</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
-      <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=49" alt="" /><img class="night" src="/static/loco-dark.svg?v=49" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=49" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+      <div><button onclick="saveEventCfg(${ev.id})">${T`Save and replan`}</button><span id="evCfgMsg" class="msg inline"></span></div></details>
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=50" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {
@@ -1087,23 +1094,23 @@ addEventListener("resize", rideLine);
 function racePrepHTML(r, open) {
   if (!r) return "";
   const li = xs => `<ul class="plain-list">${xs.map(x => `<li>${x}</li>`).join("")}</ul>`;
-  return `<details class="fold"${open ? " open" : ""}><summary>Renntag: ${r.goal} (${r.pace})</summary><div class="rp-grid">
-      <div><h3>Tempo</h3><p>${r.pacing}</p><div class="rp-splits">${r.splits.map(s => `<span>km ${de(s.km)} <b>${s.time}</b></span>`).join("")}</div></div>
-      <div><h3>Verpflegung</h3><p>${r.fueling}</p>${r.gels.length ? `<p>${r.gels.map((g, i) => `Gel ${i + 1}: <b>min ${g.min}</b>, etwa km ${de(g.km)}`).join("<br>")}</p>` : ""}${li(r.loading.map(x => `<b>${x.when}:</b> ${x.what}`))}</div>
-      <div><h3>Rennwoche</h3>${li(r.checklist)}</div></div></details>`;
+  return `<details class="fold"${open ? " open" : ""}><summary>${T`Race day: ${r.goal} (${r.pace})`}</summary><div class="rp-grid">
+      <div><h3>${T`Pace`}</h3><p>${r.pacing}</p><div class="rp-splits">${r.splits.map(s => `<span>km ${num(s.km)} <b>${s.time}</b></span>`).join("")}</div></div>
+      <div><h3>${T`Fuelling`}</h3><p>${r.fueling}</p>${r.gels.length ? `<p>${r.gels.map((g, i) => `${T`Gel ${i + 1}: <b>min ${g.min}</b>, around km ${num(g.km)}`}`).join("<br>")}</p>` : ""}${li(r.loading.map(x => `<b>${x.when}:</b> ${x.what}`))}</div>
+      <div><h3>${T`Race week`}</h3>${li(r.checklist)}</div></div></details>`;
 }
 async function saveEventCfg(id) {
   const msg = $("#evCfgMsg");
   try {
     await api(`/api/events/${id}/config`, { method: "PUT", body: JSON.stringify(readCfg($("#evCfgEditor"))) });
-    await showPlan(id); loadDashboard(); toast("Gespeichert. Der Plan ist neu gerechnet.");
+    await showPlan(id); loadDashboard(); toast(T`Saved. The plan has been recalculated.`);
   } catch (e) { msg.className = "msg inline err"; msg.textContent = e.message; }
 }
 function renderFill(f) {
   if (!f || !f.active || !(f.bars || []).length) return "";
   return `<div class="weekfill">${f.bars.map(b => `<div class="wf-row"><span>${SPORT_LABEL[b.sport] || b.sport}</span>
       <span class="wf-track"><i class="wf-fill ${b.sport}" style="width:${Math.min(100, b.pct)}%"></i></span>
-      <span class="wf-num"><b>${de(b.done)}</b> von ${de(b.target)} km</span></div>`).join("")}</div>`;
+      <span class="wf-num">${T`<b>${num(b.done)}</b> of ${num(b.target)} km`}</span></div>`).join("")}</div>`;
 }
 
 // ---------- init ----------

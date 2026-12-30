@@ -9,6 +9,7 @@ from functools import lru_cache
 from typing import Any
 
 from . import db
+from .i18n import tr
 
 
 @lru_cache(maxsize=8192)
@@ -42,9 +43,9 @@ def _load_of(a: dict[str, Any]) -> float:
 
 
 SPORT_META = {
-    "run": ("Laufen", "#f97316"),
-    "bike": ("Rad", "#22c55e"),
-    "other": ("Sonstiges", "#64748b"),
+    "run": (tr("Running"), "#f97316"),
+    "bike": (tr("Cycling"), "#22c55e"),
+    "other": (tr("Other"), "#64748b"),
 }
 
 
@@ -74,7 +75,7 @@ def weekly_volume(sport: str = "all", weeks: int = 12, metric: str = "km") -> di
             else (a.get("duration_s") or 0) / 3600.0
         data[s][i] += val
 
-    labels = [f"KW {ws.isocalendar()[1]}" for ws in week_starts]
+    labels = [tr("Wk {a}", a=ws.isocalendar()[1]) for ws in week_starts]
     series = []
     for s in show:
         name, color = SPORT_META.get(s, (s, "#888"))
@@ -113,36 +114,6 @@ def week_detail(start: str) -> dict[str, Any]:
     km = round(sum(a["km"] for a in acts), 1)
     return {"start": start, "activities": acts, "zone_pct": pct,
             "has_zones": tot > 0, "hours": hours, "km": km, "count": len(acts)}
-
-
-def acwr(sport: str = "all") -> dict[str, Any]:
-    """Acute:Chronic Workload Ratio — a simple injury-risk / form indicator."""
-    acts = db.get_activities(sport if sport != "all" else None)
-    today = dt.date.today()
-    daily: dict[dt.date, float] = defaultdict(float)
-    for a in acts:
-        d = _parse_dt(a.get("start_time"))
-        if d:
-            daily[d] += _load_of(a)
-
-    acute = sum(daily.get(today - dt.timedelta(days=i), 0.0) for i in range(7))
-    chronic28 = sum(daily.get(today - dt.timedelta(days=i), 0.0) for i in range(28))
-    chronic_weekly = chronic28 / 4.0
-    ratio = (acute / chronic_weekly) if chronic_weekly > 0 else 0.0
-
-    if ratio == 0:
-        status, msg = "none", "Zu wenig Daten"
-    elif ratio < 0.8:
-        status, msg = "detrain", "Unterbelastung – Volumen kann steigen"
-    elif ratio <= 1.3:
-        status, msg = "optimal", "Optimaler Bereich (Sweet Spot)"
-    elif ratio <= 1.5:
-        status, msg = "caution", "Erhöht – vorsichtig steigern"
-    else:
-        status, msg = "risk", "Zu schnelle Steigerung – Verletzungsrisiko"
-
-    return {"acute": round(acute, 1), "chronic_weekly": round(chronic_weekly, 1),
-            "ratio": round(ratio, 2), "status": status, "message": msg}
 
 
 def summary(sport: str = "all", weeks: int = 12) -> dict[str, Any]:
@@ -187,9 +158,9 @@ def summary(sport: str = "all", weeks: int = 12) -> dict[str, Any]:
 
 
 COGGAN_ZONES = [
-    ("Z1 Aktive Erholung", 0.0, 0.55), ("Z2 Grundlage", 0.56, 0.75),
-    ("Z3 Tempo", 0.76, 0.90), ("Z4 Schwelle", 0.91, 1.05),
-    ("Z5 VO₂max", 1.06, 1.20), ("Z6 Anaerob", 1.21, 1.50),
+    (tr("Z1 Active recovery"), 0.0, 0.55), (tr("Z2 Endurance"), 0.56, 0.75),
+    ("Z3 Tempo", 0.76, 0.90), (tr("Z4 Threshold"), 0.91, 1.05),
+    ("Z5 VO₂max", 1.06, 1.20), (tr("Z6 Anaerobic"), 1.21, 1.50),
 ]
 
 
@@ -224,7 +195,7 @@ def bike_analysis(weeks: int = 16) -> dict[str, Any]:
     labels, speed, power = [], [], []
     wk = start
     while wk <= _iso_week_start(today):
-        labels.append(f"KW {wk.isocalendar()[1]}")
+        labels.append(tr("Wk {a}", a=wk.isocalendar()[1]))
         speed.append(round(sum(spd[wk]) / len(spd[wk]), 1) if spd.get(wk) else None)
         power.append(round(sum(pwr[wk]) / len(pwr[wk])) if pwr.get(wk) else None)
         wk += dt.timedelta(weeks=1)
@@ -282,7 +253,7 @@ def _fmt_pace(sec_per_km: float) -> str:
 def activity_detail(activity_id: int) -> dict[str, Any]:
     row = db.get_activity_by_id(activity_id)
     if not row:
-        return {"error": "Aktivität nicht gefunden"}
+        return {"error": tr("Activity not found")}
     raw = json.loads(row["raw"]) if row.get("raw") else {}
 
     def g(k):
@@ -305,32 +276,32 @@ def activity_detail(activity_id: int) -> dict[str, Any]:
     metrics = []
 
     def add(label, value, unit=""):
-        if value not in (None, "", 0) or value == 0 and label in ("Höhenmeter",):
+        if value not in (None, "", 0):
             metrics.append({"label": label, "value": value, "unit": unit})
 
-    add("Ø Herzfrequenz", _num(g("averageHR")), "bpm")
-    add("Max. Herzfrequenz", _num(g("maxHR")), "bpm")
-    add("Kalorien", _num(g("calories")), "kcal")
-    add("Höhenmeter ↑", _num(g("elevationGain")), "m")
-    add("Höhenmeter ↓", _num(g("elevationLoss")), "m")
+    add(tr("Avg heart rate"), _num(g("averageHR")), "bpm")
+    add(tr("Max heart rate"), _num(g("maxHR")), "bpm")
+    add(tr("Calories"), _num(g("calories")), "kcal")
+    add(tr("Elevation gain"), _num(g("elevationGain")), "m")
+    add(tr("Elevation loss"), _num(g("elevationLoss")), "m")
     add("VO₂max", _num(g("vO2MaxValue")), "")
-    add("Ø Leistung", _num(g("avgPower")), "W")
-    add("Max. Leistung", _num(g("maxPower")), "W")
-    add("Norm. Leistung (NP)", _num(g("normPower")), "W")
-    add("Ø Schrittfrequenz", _num(g("averageRunningCadenceInStepsPerMinute")), "spm")
-    add("Max. Schrittfrequenz", _num(g("maxRunningCadenceInStepsPerMinute")), "spm")
+    add(tr("Avg power"), _num(g("avgPower")), "W")
+    add(tr("Max power"), _num(g("maxPower")), "W")
+    add(tr("Normalised power (NP)"), _num(g("normPower")), "W")
+    add(tr("Avg cadence"), _num(g("averageRunningCadenceInStepsPerMinute")), "spm")
+    add(tr("Max cadence"), _num(g("maxRunningCadenceInStepsPerMinute")), "spm")
     tmin, tmax = g("minTemperature"), g("maxTemperature")
     if tmax is not None:
-        add("Temperatur", f"{round(tmin)}–{round(tmax)}" if tmin is not None else round(tmax), "°C")
-    add("Schritte", _num(g("steps")), "")
-    add("Aerober Trainingseffekt", _num(g("aerobicTrainingEffect")), "")
-    add("Anaerober Trainingseffekt", _num(g("anaerobicTrainingEffect")), "")
+        add(tr("Temperature"), f"{round(tmin)}–{round(tmax)}" if tmin is not None else round(tmax), "°C")
+    add(tr("Steps"), _num(g("steps")), "")
+    add(tr("Aerobic training effect"), _num(g("aerobicTrainingEffect")), "")
+    add(tr("Anaerobic training effect"), _num(g("anaerobicTrainingEffect")), "")
 
     fastest = {}
     if g("fastestSplit_1000"):
         fastest["1 km"] = _fmt_pace(g("fastestSplit_1000")) + " min"
     if g("fastestSplit_1609"):
-        fastest["1 Meile"] = _fmt_pace(g("fastestSplit_1609")) + " min"
+        fastest[tr("1 mile")] = _fmt_pace(g("fastestSplit_1609")) + " min"
 
     return {
         "id": activity_id,
@@ -366,7 +337,7 @@ def _num(v):
 
 # ---------- predictions & personal bests ----------
 
-STD_DISTANCES = [("5 km", 5.0), ("10 km", 10.0), ("Halbmarathon", 21.0975),
+STD_DISTANCES = [("5 km", 5.0), ("10 km", 10.0), (tr("Half marathon"), 21.0975),
                  ("Marathon", 42.195)]
 
 
@@ -397,20 +368,20 @@ def _best_10k_equiv(efforts: list[dict[str, Any]]) -> dict[str, Any] | None:
 def predictions(sport: str = "run") -> dict[str, Any]:
     if sport != "run":
         return {"supported": False,
-                "message": "Prognosen sind aktuell für Laufen verfügbar."}
+                "message": tr("Predictions are only available for running at the moment.")}
 
     # CURRENT FORM: best real rolling efforts in the recent window (near-maximal
     # segments — a controlled training run still contributes its hardest stretch)
-    window_days, window = 56, "8 Wochen"
+    window_days, window = 56, tr("8 weeks")
     recent = best_efforts(window_days)
     if not recent:
-        recent = best_efforts(112); window = "16 Wochen"
+        recent = best_efforts(112); window = tr("16 weeks")
     current = _project(recent) if recent else None
     potential = _project(best_efforts())  # all-time / season
 
     if not current and not potential:
-        return {"supported": True, "message": "Noch keine Laufdaten mit Details für Prognosen. "
-                "Lade unter „Karte → Routen laden“ die Aktivitäts-Details."}
+        return {"supported": True, "message": tr("No detailed running data for predictions yet. Load the activity details under “Map → Load "
+                                                 "new routes”.")}
 
     return {
         "supported": True,
@@ -420,19 +391,19 @@ def predictions(sport: str = "run") -> dict[str, Any]:
         "vo2max": _latest_vo2(),
         "vo2": vo2max_info(),
         "form_trend": _pace_trend(),
-        "note": "Beide basieren auf deinen besten Teilstrecken (near-maximal). "
-                f"Aktuelle Form: letzte {window}. Renn-Potenzial: gesamte Saison.",
+        "note": tr("Both are based on your best segments (near-maximal). Current form: last {window}. Race "
+                   "potential: whole season.", window=window),
     }
 
 
 # --- Triathlon finisher estimate --------------------------------------------
 # (Schwimm-Dist km, Rad km, Lauf km)
-TRI_DISTANCES = [("Sprint", 0.75, 20.0, 5.0), ("Olympisch", 1.5, 40.0, 10.0)]
+TRI_DISTANCES = [("Sprint", 0.75, 20.0, 5.0), (tr("Olympic"), 1.5, 40.0, 10.0)]
 TRANSITION_S = 5 * 60  # langsamer Wechsel, je 5 min (T1 + T2)
 
 
 def _swim_pace_100m() -> float | None:
-    """Nachhaltiges Schwimm-Renntempo (s/100m) aus Schwimm-Einheiten >= 300 m."""
+    """Sustainable race pace in the water (s/100 m) from swims >= 300 m."""
     paces = []
     for a in db.get_activities("swim"):
         dist = a.get("distance_m") or 0
@@ -446,7 +417,7 @@ def _swim_pace_100m() -> float | None:
 
 
 def _bike_flat_speed() -> float | None:
-    """Repräsentatives flaches Renn-Tempo (km/h) aus Rad-Einheiten >= 10 km."""
+    """Typical race speed on a flat course (km/h) from rides >= 10 km."""
     spds = []
     for a in db.get_activities("bike"):
         dist = a.get("distance_m") or 0
@@ -460,17 +431,16 @@ def _bike_flat_speed() -> float | None:
 
 
 def tri_finisher() -> dict[str, Any]:
-    """Finisher-Zeiten für Sprint & Olympisch: flache Radstrecke, langsame
-    Wechsel (2×5 min), Lauf ~5 % langsamer (aus dem Rad), Schwimmen +5 %
-    (Freiwasser). Jede Teildisziplin nur, wenn dafür Daten vorliegen."""
+    """Finish times for sprint and Olympic distance: flat bike course, slow transitions
+    (2×5 min), run ~5 % slower (off the bike), swim +5 % (open water). A discipline is
+    only filled in when there is data for it."""
     swim = _swim_pace_100m()
     bike = _bike_flat_speed()
     proj = _project(best_efforts())
     have = {"swim": swim is not None, "bike": bike is not None, "run": proj is not None}
     if not proj:
         return {"available": False, "have": have,
-                "message": "Für die Lauf-Splits fehlen Aktivitäts-Details "
-                           "(unter „Karte → Routen laden“ nachladen)."}
+                "message": tr("The run splits need activity details (load them under “Map → Load new routes”).")}
     pred = {p["label"]: p for p in proj["predictions"]}
     out = []
     for name, sw_km, bk_km, rn_km in TRI_DISTANCES:
@@ -479,12 +449,12 @@ def tri_finisher() -> dict[str, Any]:
             swim_t = swim * (sw_km * 1000 / 100.0) * 1.05
             legs["swim"] = round(swim_t); total += swim_t
         else:
-            missing.append("Schwimmen")
+            missing.append(tr("Swimming"))
         if bike:
             bike_t = bk_km / bike * 3600.0
             legs["bike"] = round(bike_t); total += bike_t
         else:
-            missing.append("Rad")
+            missing.append(tr("Cycling"))
         rlabel = "5 km" if rn_km <= 5 else "10 km"
         rpace = pred[rlabel]["time_s"] / (rn_km)
         run_t = rpace * rn_km * 1.05
@@ -500,11 +470,11 @@ def tri_finisher() -> dict[str, Any]:
     return {"available": True, "have": have, "swim_pace": sp,
             "bike_speed": round(bike, 1) if bike else None,
             "predictions": out,
-            "note": "Flache Radstrecke, Wechsel je 5 min, Lauf ~5 % langsamer "
-                    "(aus dem Rad), Schwimmen im Freiwasser +5 %."}
+            "note": tr("Flat bike course, 5 min per transition, run ~5 % slower (off the bike), open-water swim +5 "
+                       "%.")}
 
 
-EFFORT_DISTANCES = [("1 km", 1.0), ("5 km", 5.0), ("10 km", 10.0), ("Halbmarathon", 21.0975)]
+EFFORT_DISTANCES = [("1 km", 1.0), ("5 km", 5.0), ("10 km", 10.0), (tr("Half marathon"), 21.0975)]
 
 
 def _rolling_best(dist_km: list, time_s: list, D: float) -> float | None:
@@ -625,7 +595,7 @@ def _project(efforts: list[dict[str, Any]], assume_endurance: bool = False) -> d
             out.append({"label": label, "distance_km": dkm, "time_s": round(t),
                         "time_opt": round(t * 0.985), "time_safe": round(t * 1.03),
                         "pace": _fmt_pace(t / dkm) + " /km",
-                        "note": (f"bei {weekly:g} km/Wo & längstem Lauf {longest:g} km (12 Wo)"
+                        "note": (tr("at {weekly:g} km/week and a longest run of {longest:g} km (12 weeks)", weekly=weekly, longest=longest)
                                  if short else None)})
         return out
 
@@ -639,13 +609,13 @@ def _project(efforts: list[dict[str, Any]], assume_endurance: bool = False) -> d
         d_prime = 5000 - cs * e5["time"]
         preds = rows(lambda dkm: (dkm * 1000 - d_prime) / cs)
         basis = {"model": "Critical Speed", "cs_pace": _fmt_pace(1000 / cs) + " /km",
-                 "from": f"beste 5k ({_hms(e5['time'])}) + 10k ({_hms(e10['time'])})",
+                 "from": tr("best 5k ({a}) + 10k ({b})", a=_hms(e5['time']), b=_hms(e10['time'])),
                  "activity_id": e10["activity_id"]}
     else:
         # strongest single effort = the one implying the fastest 10k
         anchor = min(efforts, key=lambda e: _riegel(e["time"], e["distance"], 10.0))
         preds = rows(lambda dkm: _riegel(anchor["time"], anchor["distance"], dkm))
-        basis = {"model": "Riegel", "from": f"stärkste Einheit: beste {anchor['label']} ({_hms(anchor['time'])})",
+        basis = {"model": "Riegel", "from": tr("strongest session: best {a} ({b})", a=anchor['label'], b=_hms(anchor['time'])),
                  "activity_id": anchor["activity_id"]}
     return {"basis": basis, "predictions": preds}
 
@@ -790,13 +760,13 @@ def form_curve(days: int = 120) -> dict[str, Any]:
 
     tsb_now = round(ctl - atl, 1)
     if tsb_now > 8:
-        state, msg = "fresh", "Frisch und erholt, gut für einen Wettkampf."
+        state, msg = "fresh", tr("Fresh and recovered, good for a race.")
     elif tsb_now > -10:
-        state, msg = "balanced", "Belastung und Erholung halten sich die Waage."
+        state, msg = "balanced", tr("Training and recovery are in balance.")
     elif tsb_now > -25:
-        state, msg = "building", "Im Aufbau, mäßig ermüdet."
+        state, msg = "building", tr("Building up, moderately tired.")
     else:
-        state, msg = "overload", "Stark ermüdet, plan bald Erholung ein."
+        state, msg = "overload", tr("Very tired, plan some recovery soon.")
 
     return {"available": True, "labels": labels, "ctl": ctl_s, "atl": atl_s, "tsb": tsb_s,
             "fitness": round(ctl, 1), "fatigue": round(atl, 1), "form": tsb_now,
@@ -849,8 +819,7 @@ def heat_impact(months: int = 18) -> dict[str, Any]:
     verdict = None
     if dp > 8:
         pct = round(dp / cool["pace_s"] * 100)
-        verdict = (f"Bei {hot['label']} läufst du im Schnitt <b>{_fmt_pace(dp)} /km langsamer</b> "
-                   f"(~{pct} %) als bei {cool['label']}.")
+        verdict = (tr("At {a} you run <b>{b} /km slower</b> on average (~{pct} %) than at {c}.", a=hot['label'], b=_fmt_pace(dp), pct=pct, c=cool['label']))
     return {"available": True, "bands": out, "verdict": verdict}
 
 
@@ -896,33 +865,33 @@ def zone_distribution(weeks: int = 8) -> dict[str, Any]:
     hard = pct[3] + pct[4]      # Z4-5  (high intensity)
 
     if easy >= 70 and hard >= 15 and mid <= hard:
-        model, verdict = "polarisiert", (
-            "Du trainierst viel locker und gezielt hart, mit wenig dazwischen. "
-            "Das passt zu den letzten Wochen vor dem Rennen.")
+        model, verdict = "polarised", (
+            tr("You train mostly easy with targeted hard sessions and little in between. That fits the last "
+               "weeks before the race."))
     elif easy >= 60 and mid >= hard:
         model, verdict = "pyramidal", (
-            "Du trainierst überwiegend locker, etwas an der Schwelle und wenig ganz hart. "
-            "Das ist die übliche Verteilung für die Base-Phase.")
+            tr("You train mostly easy, a little at threshold and rarely very hard. That is the usual mix "
+               "for the base phase."))
     elif mid >= 35:
-        model, verdict = "schwellenbetont", (
-            "Du bist viel im mittleren Bereich unterwegs. Das ermüdet auf Dauer. "
-            "Lauf die lockeren Einheiten langsamer, dann hast du an harten Tagen mehr Kraft.")
+        model, verdict = "threshold", (
+            tr("You spend a lot of time at medium intensity. That wears you down over time. Run the easy "
+               "sessions slower and you will have more left for the hard days."))
     else:
-        model, verdict = "gemischt", (
-            "Bisher ist kein klares Muster zu sehen. Je näher das Rennen kommt, desto mehr "
-            "sollte sich auf locker und hart verteilen und weniger auf den mittleren Bereich.")
+        model, verdict = "mixed", (
+            tr("There is no clear pattern yet. The closer the race gets, the more your training should "
+               "split into easy and hard, with less in the middle."))
 
     # Garmin's default zones follow the maximum pulse. If normal easy runs land in zone 3
     # although they are far below the athlete's race pulse, the zones are off, not the runs.
     if mid >= 35 and (z := _zones_too_low()):
-        model, verdict = "zonen", (
-            f"Deine Pulszonen in Garmin sind vermutlich zu niedrig eingestellt. Lockere Läufe bei Puls {z[0]} "
-            f"landen in Zone 3, dabei bist du {z[2]} km schon mit Puls {z[1]} im Schnitt gelaufen. "
-            "Prüf die Zonen in Garmin Connect, sonst sehen lockere Läufe hier zu hart aus.")
+        model, verdict = "zones", (
+            tr("Your heart rate zones in Garmin are probably set too low. Easy runs at a pulse of {a} land "
+               "in zone 3, yet you have already run {b} km at an average pulse of {c}. Check the zones in "
+               "Garmin Connect, otherwise easy runs look too hard here.", a=z[0], b=z[2], c=z[1]))
 
     return {"available": True, "pct": pct, "easy": easy, "mid": mid, "hard": hard,
             "hours": round(total / 3600, 1), "model": model, "verdict": verdict,
-            "note": "HF-Zonen sind eine Näherung der Belastungszonen (nicht laktatbasiert)."}
+            "note": tr("Heart rate zones only approximate training zones (not based on lactate).")}
 
 
 def _pace_trend() -> dict[str, Any]:
@@ -979,25 +948,25 @@ def personal_bests(sport: str = "run") -> list[dict[str, Any]]:
         efforts = best_efforts()
         if efforts:
             for e in efforts:
-                lbl = "Schnellster 1 km" if e["label"] == "1 km" else f"Schnellste {e['label']}"
+                lbl = tr("Fastest 1 km") if e["label"] == "1 km" else tr("Fastest {a}", a=e['label'])
                 bests.append({"label": lbl, "value": _hms(e["time"]),
-                              "detail": f"{_fmt_pace(e['time'] / e['distance'])} /km (beste Teilstrecke)",
+                              "detail": _fmt_pace(e["time"] / e["distance"]) + " /km",
                               "date": e["date"], "id": e["activity_id"]})
         else:
-            bests.append({"label": "Bestleistungen", "value": "—",
-                          "detail": "Lade unter „Karte → Routen laden“ die Details, dann echte Bestzeiten",
+            bests.append({"label": tr("Personal bests"), "value": "—",
+                          "detail": tr("Load the details under “Map → Load new routes” to see real best times"),
                           "date": "", "id": 0})
 
     # longest + most elevation (per selected sport)
     pool = [a for a in acts if (sport == "all" or a["sport"] == sport)] or acts
     if pool:
         longest = max(pool, key=lambda a: a.get("distance_m") or 0)
-        bests.append({"label": "Längste Einheit", "value": f"{(longest['distance_m'] or 0)/1000:.1f} km",
+        bests.append({"label": tr("Longest session"), "value": f"{(longest['distance_m'] or 0)/1000:.1f} km",
                       "detail": longest.get("name") or longest["sport"],
                       "date": (longest.get("start_time") or "")[:10], "id": longest["id"]})
         climb = max(pool, key=lambda a: a.get("elevation_m") or 0)
         if (climb.get("elevation_m") or 0) > 0:
-            bests.append({"label": "Meiste Höhenmeter", "value": f"{int(climb['elevation_m'])} m",
+            bests.append({"label": tr("Most elevation gain"), "value": f"{int(climb['elevation_m'])} m",
                           "detail": climb.get("name") or climb["sport"],
                           "date": (climb.get("start_time") or "")[:10], "id": climb["id"]})
     return bests

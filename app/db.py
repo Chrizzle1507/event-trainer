@@ -7,6 +7,8 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable
 
+from .i18n import INTENSITY, canon
+
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "trainer.db"
 
 
@@ -295,6 +297,12 @@ def get_vo2max(sport: str = "run") -> list[tuple[str, float]]:
 
 # ---------- plan overrides (edited day plans) ----------
 
+def _session(row: sqlite3.Row) -> dict[str, Any]:
+    """A stored session. Its title may have been saved in any language."""
+    r = dict(row)
+    return {**r, "title": canon(r["title"]), "intensity": INTENSITY.get(r["intensity"], r["intensity"])}
+
+
 def set_override(date: str, sport: str, kind: str, title: str, intensity: str,
                  scale: float = 1.0, auto: bool = False) -> None:
     with get_conn() as conn:
@@ -320,7 +328,7 @@ def set_second(date: str, sport: str, kind: str, title: str, intensity: str, aut
 
 def get_seconds(since: str, until: str) -> dict[str, dict[str, Any]]:
     with get_conn() as conn:
-        return {r["date"]: dict(r) for r in conn.execute(
+        return {r["date"]: _session(r) for r in conn.execute(
             "SELECT * FROM plan_second WHERE date >= ? AND date <= ?", (since, until))}
 
 
@@ -344,7 +352,7 @@ def get_overrides(since: str, until: str) -> dict[str, dict[str, Any]]:
         rows = conn.execute(
             "SELECT * FROM plan_overrides WHERE date >= ? AND date <= ?", (since, until)
         ).fetchall()
-        return {r["date"]: dict(r) for r in rows}
+        return {r["date"]: _session(r) for r in rows}
 
 
 # ---------- events ----------

@@ -10,6 +10,7 @@ import statistics as st
 from typing import Any
 
 from . import analytics, db
+from .i18n import num, tr
 
 POWER_DURATIONS = [(5, "5 s"), (60, "1 min"), (300, "5 min"), (1200, "20 min"), (3600, "60 min")]
 CLEAR_S = 8           # pace differences below this are noise from run to run
@@ -28,11 +29,6 @@ def _window(sport: str, start: dt.date, end: dt.date) -> list[dict[str, Any]]:
 
 def _pace(sec_per_km: float) -> str:
     return analytics._fmt_pace(sec_per_km)
-
-
-def _de(x: float, digits: int = 1) -> str:
-    s = f"{x:.{digits}f}"
-    return (s.rstrip("0").rstrip(".") if "." in s else s).replace(".", ",").replace("-", "−")
 
 
 # ---------- easy runs ----------
@@ -99,23 +95,23 @@ def run_compare(days: int = 90, pulse: int | None = None) -> dict[str, Any]:
 
     a, b = 60000 / (_ef(now) * pulse), 60000 / (_ef(then) * pulse)
     diff = round(b) - round(a)
-    rows = [{"label": f"Tempo bei Puls {pulse}", "now": f"{_pace(a)} /km", "then": f"{_pace(b)} /km",
-             "delta": "gleich" if abs(diff) < 2 else f"{abs(diff)} s {'schneller' if diff > 0 else 'langsamer'}",
+    rows = [{"label": tr("Pace at pulse {pulse}", pulse=pulse), "now": f"{_pace(a)} /km", "then": f"{_pace(b)} /km",
+             "delta": tr("no change") if abs(diff) < 2 else tr("{a} s faster", a=abs(diff)) if diff > 0 else tr("{a} s slower", a=abs(diff)),
              "good": None if abs(diff) < CLEAR_S else diff > 0}]
     for label, key, unit, digits, small in (
-            ("Schritte pro Minute", "averageRunningCadenceInStepsPerMinute", "", 0, 2),
-            ("Bodenkontakt", "avgGroundContactTime", " ms", 0, 4),
-            ("Auf und ab je Schrittlänge", "avgVerticalRatio", " %", 1, .2)):
+            (tr("Steps per minute"), "averageRunningCadenceInStepsPerMinute", "", 0, 2),
+            (tr("Ground contact time"), "avgGroundContactTime", " ms", 0, 4),
+            (tr("Vertical movement per stride length"), "avgVerticalRatio", " %", 1, .2)):
         x, y = mean(now, key), mean(then, key)
         if x is None or y is None:
             continue
         d = x - y
-        rows.append({"label": label, "now": _de(x, digits) + unit, "then": _de(y, digits) + unit, "good": None,
-                     "delta": "gleich" if abs(d) < small else f"{'+' if d > 0 else '−'}{_de(abs(d), digits)}{unit}"})
+        rows.append({"label": label, "now": num(x, digits) + unit, "then": num(y, digits) + unit, "good": None,
+                     "delta": tr("no change") if abs(d) < small else ("+" if d > 0 else "−") + num(abs(d), digits) + unit})
     km = lambda s, e: sum((x.get("distance_m") or 0) for x in _window("run", s, e)) / 1000 / (days / 7)
     k1, k2 = km(today - span, today), km(today - span - year, today - year)
-    rows.append({"label": "Laufkilometer pro Woche", "now": _de(k1, 0), "then": _de(k2, 0), "good": None,
-                 "delta": "gleich" if round(k1) == round(k2) else f"{'+' if k1 > k2 else '−'}{_de(abs(round(k1) - round(k2)), 0)}"})
+    rows.append({"label": tr("Running km per week"), "now": num(k1, 0), "then": num(k2, 0), "good": None,
+                 "delta": tr("no change") if round(k1) == round(k2) else ("+" if k1 > k2 else "−") + num(abs(round(k1) - round(k2)), 0)})
     return {"available": True, "days": days, "runs": [len(now), len(then)], "rows": rows,
             "pulse": pulse, "diff_s": diff, "pace": [_pace(a), _pace(b)]}
 
@@ -254,9 +250,9 @@ def load_figures(form: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     if form["fitness"] > 5:
         r = form["fatigue"] / form["fitness"]
-        out.append({"k": "Belastungsverhältnis", "v": _de(round(r, 2), 2),
-                    "s": "wenig Reiz, unter 0,8" if r < .8 else "guter Bereich, 0,8 bis 1,3" if r <= 1.3
-                    else "hoch, über 1,3" if r <= 1.5 else "sehr hoch, über 1,5"})
+        out.append({"k": tr("Workload ratio"), "v": num(round(r, 2), 2),
+                    "s": tr("little stimulus, below 0.8") if r < .8 else tr("good range, 0.8 to 1.3") if r <= 1.3
+                    else tr("high, above 1.3") if r <= 1.5 else tr("very high, above 1.5")})
     today = dt.date.today()
     day: dict[str, float] = {}
     for a in db.get_activities(None, since=(today - dt.timedelta(days=8)).isoformat()):
@@ -266,9 +262,9 @@ def load_figures(form: dict[str, Any]) -> list[dict[str, Any]]:
     loads = [day.get((end - dt.timedelta(days=i)).isoformat(), 0.0) for i in range(7)]
     if m := st.mean(loads):
         mono = m / (st.pstdev(loads) + m)
-        out.append({"k": "Monotonie", "v": f"{round(mono * 100)} %",
-                    "s": "abwechslungsreich, unter 60 %" if mono < .6 else "eher eintönig, über 60 %" if mono <= .67
-                    else "zu eintönig, über 67 %"})
+        out.append({"k": tr("Monotony"), "v": f"{round(mono * 100)} %",
+                    "s": tr("varied, below 60 %") if mono < .6 else tr("rather monotonous, above 60 %") if mono <= .67
+                    else tr("too monotonous, above 67 %")})
     return out
 
 
@@ -283,36 +279,40 @@ def overview(plan: dict[str, Any] | None = None) -> dict[str, Any]:
 
     v = vo2_trend()
     if v.get("now"):
-        old = [f"vor {name} {_de(v[key])}" for name, key in (("vier Wochen", "month_ago"), ("einem Jahr", "year_ago")) if v[key]]
-        text = "Von Garmin." + (f" {' und '.join(old)}.".replace(" vor", " Vor", 1) if old else "")
+        month, year = v["month_ago"], v["year_ago"]
+        text = tr("From Garmin.")
+        if month and year:
+            text += tr(" {a} four weeks ago, {b} a year ago.", a=num(month), b=num(year))
+        elif month or year:
+            text += tr(" {a} four weeks ago.", a=num(month)) if month else tr(" {a} a year ago.", a=num(year))
         if g := v["goal"]:
-            text += f" Für {g['time']} brauchst du etwa {_de(g['needs'])}."
-        cards.append({"view": "run", "title": "VO₂max", "head": _de(v["now"]), "text": text,
+            text += tr(" For {a} you need about {b}.", a=g['time'], b=num(g['needs']))
+        cards.append({"view": "run", "title": "VO₂max", "head": num(v["now"]), "text": text,
                       "dir": trend(v["now"] - (v["month_ago"] or v["now"]), .5)})
     r = road(plan)
     if r["available"] and r["avg"]:
-        text = f"Schnitt pro Woche über vier Wochen, dein längster Lauf hatte {r['longest']} km."
+        text = tr("Weekly average over four weeks, your longest run was {a} km.", a=r['longest'])
         if r["peak_km"]:
-            text += f" Dein Plan steigert bis auf {r['peak_km']} km pro Woche und {r['peak_long']} km am Stück."
-        cards.append({"view": "run", "title": "Laufkilometer", "head": f"{r['avg']}\u00a0km", "text": text,
+            text += tr(" Your plan builds up to {a} km per week and {b} km in one go.", a=r['peak_km'], b=r['peak_long'])
+        cards.append({"view": "run", "title": tr("Running distance"), "head": f"{r['avg']}\u00a0km", "text": text,
                       "dir": trend(r["avg"] - r["avg_before"], 3)})
     form = analytics.form_curve()
     if form.get("available") and len(form["ctl"]) > 28:
         now, old = form["fitness"], form["ctl"][-29]
-        cards.append({"view": "load", "title": "Fitness", "dir": trend(now - old, 3), "head": _de(now, 0),
-                      "text": f"Deine Trainingslast über 42 Tage, alle Sportarten. Vor vier Wochen waren es {_de(old, 0)}."})
-        figures = [{"k": "Ermüdung", "v": _de(form["fatigue"], 0), "s": "Trainingslast über 7 Tage"},
-                   {"k": "Form", "v": _de(form["form"], 0), "s": form["message"]}] + load_figures(form)
+        cards.append({"view": "load", "title": "Fitness", "dir": trend(now - old, 3), "head": num(now, 0),
+                      "text": tr("Your training load over 42 days, all sports. Four weeks ago it was {a}.", a=num(old, 0))})
+        figures = [{"k": tr("Fatigue"), "v": num(form["fatigue"], 0), "s": tr("Training load over 7 days")},
+                   {"k": "Form", "v": num(form["form"], 0), "s": form["message"]}] + load_figures(form)
     p = power_curve()
     if p["available"]:
         i = 3 if p["now"][3] and p["before"][3] else 2
         a, b = p["now"][i], p["before"][i]
         if a and b:
-            cards.append({"view": "bike", "title": f"Rad, beste {p['labels'][i]}", "dir": trend((a / b - 1) * 100, 3),
-                          "head": f"{a}\u00a0W", "text": f"In den 90 Tagen davor waren es {b}\u00a0W"
-                          + (f", vor einem Jahr {p['year'][i]}\u00a0W." if p["year"][i] else ".")})
+            cards.append({"view": "bike", "title": tr("Cycling, best {a}", a=p['labels'][i]), "dir": trend((a / b - 1) * 100, 3),
+                          "head": f"{a}\u00a0W", "text": tr("In the 90 days before it was {b}\u00a0W", b=b)
+                          + (tr(", a year ago {a}\u00a0W.", a=p['year'][i]) if p["year"][i] else ".")})
     z = analytics.zone_distribution()
-    if z.get("available") and z["model"] in ("schwellenbetont", "zonen"):
+    if z.get("available") and z["model"] in ("threshold", "zones"):
         focus = z["verdict"]
     return {"cards": cards, "figures": figures, "focus": focus}
 

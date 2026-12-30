@@ -12,10 +12,11 @@ import re
 from typing import Any
 
 from . import analytics, db, planner
+from .i18n import apply, day as short_day, join, num, tr
 
-DAY_NAMES = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-SPORT_DE = {"run": "Laufen", "bike": "Rad", "swim": "Schwimmen", "strength": "Kraft", "other": "Sonstiges"}
-TYPE_DE = {"yoga": "Yoga", "hiit": "HIIT", "hiking": "Wandern", "indoor_cardio": "Cardio", "elliptical": "Crosstrainer"}
+DAY_NAMES = [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")]
+SPORT_NAME = {"run": tr("Running"), "bike": tr("Cycling"), "swim": tr("Swimming"), "strength": tr("Strength"), "other": tr("Other")}
+TYPE_NAME = {"yoga": "Yoga", "hiit": "HIIT", "hiking": tr("Hiking"), "indoor_cardio": "Cardio", "elliptical": tr("Elliptical")}
 
 
 def _fmt_dur(s: float | None) -> str:
@@ -70,7 +71,7 @@ def _scale_detail(det: dict[str, str], f: float) -> dict[str, str]:
 
         return re.sub(r"\x00(\d+)\x00", lambda m: holds[int(m.group(1))], s)
 
-    return {"dur": sc_num(det["dur"]), "dist": sc_num(det["dist"]), "text": sc_text(det.get("text", ""))}
+    return {"dur": apply(sc_num, det["dur"]), "dist": apply(sc_num, det["dist"]), "text": apply(sc_text, det.get("text", ""))}
 
 
 def _dur_minutes(s: str) -> float:
@@ -91,48 +92,22 @@ def scale_for_target(sport: str, kind: str, title: str, target_min: float) -> fl
         return 1.0
     return round(max(0.3, min(1.0, target_min / base)), 3)
 
-# Canonical weekly block (Mon..Sun). Working hypothesis: ~6 sessions —
-# 2× run, 2× bike, 1× swim, 1× strength; 1 quality + 1 long; 1 rest day.
-TRI_TEMPLATE = {
-    0: ("strength", "strength", "Kraft / Core", "leicht"),
-    1: ("quality", "run", "Intervalle (VO₂max)", "hart"),
-    2: ("endurance", "bike", "Rad – Grundlage (GA1)", "leicht"),
-    3: ("easy", "swim", "Lockeres Schwimmen", "leicht"),
-    4: ("easy", "run", "Lockerer Dauerlauf", "leicht"),
-    5: ("long", "bike", "Lange Radausfahrt", "mittel"),
-    6: ("rest", "run", "Ruhetag / Mobility", "leicht"),
-}
-# Run-focused block for a running event: more run, 2 quality + 1 long, 1 rest.
-RUN_TEMPLATE = {
-    0: ("rest", "run", "Ruhetag / Mobility", "leicht"),
-    1: ("quality", "run", "Intervalle (VO₂max)", "hart"),
-    2: ("easy", "run", "Lockerer Dauerlauf", "leicht"),
-    3: ("quality", "run", "Tempo-/Schwellenlauf", "hart"),
-    4: ("easy", "swim", "Lockeres Schwimmen", "leicht"),
-    5: ("strength", "strength", "Kraft / Core", "leicht"),
-    6: ("long", "run", "Longrun", "mittel"),
-}
-# Weekly quotas used by the rebalancer (each has exactly one rest day).
-TRI_QUOTA = {"sports": {"run": 2, "bike": 2, "swim": 1, "strength": 1}, "quality": 1, "long": 1}
-RUN_QUOTA = {"sports": {"run": 4, "bike": 0, "swim": 1, "strength": 1}, "quality": 2, "long": 1}
-
-
 # Strength, the athlete's rule: one BIG session a week on a day of its own, always at
 # least 45 min, and one SMALL one that is optional and rides along as a second session.
 BIG_MIN, SMALL_MIN = 45, 15
-STRENGTH = {"groß": ("strength", "strength", "Kraft groß", "mittel"),
-            "klein": ("strength", "strength", "Kraft klein", "leicht")}
+STRENGTH = {"big": ("strength", "strength", tr("Strength (big)"), "moderate"),
+            "small": ("strength", "strength", tr("Strength (small)"), "easy")}
 
 
 def _size(title: str) -> str:
-    """'groß' / 'klein' for a planned strength session (old titles count as big)."""
+    """'big' / 'small' for a planned strength session (old titles count as big)."""
     t = title.lower()
-    return "klein" if "klein" in t or "stabi" in t else "groß"
+    return "small" if "small" in t or "stabi" in t else "big"
 
 
 def _size_done(seconds: float) -> str | None:
     """What a recorded strength session counts as. None = too short to count."""
-    return "groß" if seconds >= BIG_MIN * 60 else "klein" if seconds >= SMALL_MIN * 60 else None
+    return "big" if seconds >= BIG_MIN * 60 else "small" if seconds >= SMALL_MIN * 60 else None
 
 
 def _is_hard_row(row: tuple) -> bool:
@@ -155,7 +130,7 @@ def _place_second(rows: dict[int, tuple], sizes: list[str], allowed: Any = range
             hard = _is_hard_row(row)
             before_hard = wd + 1 in rows and _is_hard_row(rows[wd + 1])
             dist = min((abs(wd - b) for b in busy), default=7)
-            if size == "groß":
+            if size == "big":
                 if (hard and row[1] == "run") or (before_hard and rows[wd + 1][0] == "long"):
                     continue
                 score = (0 if hard else 2) - (3 if before_hard else 0) - (2 if dist == 1 else 0)
@@ -173,7 +148,7 @@ def _place_second(rows: dict[int, tuple], sizes: list[str], allowed: Any = range
 def _planned_seconds(rows: dict[int, tuple], n_strength: int, race_week: bool = False) -> dict[int, tuple]:
     """Second sessions of an untouched plan week."""
     own = any(r[1] == "strength" and r[0] != "rest" for r in rows.values())
-    sizes = ([] if own or n_strength < 1 else ["groß"]) + ([] if race_week else ["klein"] * (n_strength - 1))
+    sizes = ([] if own or n_strength < 1 else ["big"]) + ([] if race_week else ["small"] * (n_strength - 1))
     return _place_second(rows, sizes)
 
 
@@ -361,7 +336,7 @@ def _phase_context(goal: dict[str, Any], monday: dt.date) -> dict[str, Any] | No
         w = by_start.get(mon.isoformat())
         if not w:
             return None
-        deload = "Entlast" in (w.get("note") or "")
+        deload = bool(w.get("recovery"))
         rel = min(1.0, min(w.get("target_km") or 0, cap) / peak) if peak else 0.8
         cw = _cfg_for_week(cfg, w["week"], w["phase"], deload, ramp_week)
         return {"phase": w["phase"], "scale": _rel_scale(rel, w.get("is_race_week")),
@@ -378,33 +353,6 @@ def _phase_context(goal: dict[str, Any], monday: dt.date) -> dict[str, Any] | No
 
 # Triathlon bike leg inferred from the run-leg distance (for long-ride sizing).
 TRI_BIKE_LEG = {5.0: 20.0, 10.0: 40.0, 21.1: 90.0, 42.2: 180.0}
-
-
-def _phase_scale(phase: str, is_race_week: bool = False) -> float:
-    return 0.5 if is_race_week else {"Base": 0.9, "Build": 1.0, "Peak": 1.1, "Taper": 0.6}.get(phase, 1.0)
-
-
-def _long_km(long_sport: str, race: float, phase: str) -> int:
-    """Long-session distance for the phase — sport-aware (run vs long ride).
-
-    For cycling the long ride is sized off the race BIKE leg with a multiplier
-    that shrinks as the race gets longer (short tris train well above race
-    distance, long-distance events at/below it)."""
-    if long_sport == "bike":
-        leg = TRI_BIKE_LEG.get(round(race, 1), race * 4)
-        mult = 1.9 if leg <= 25 else 1.6 if leg <= 50 else 1.2 if leg <= 100 else 0.95
-        peak = leg * mult
-        frac = {"Base": 0.7, "Build": 0.85, "Peak": 1.0, "Taper": 0.65}
-        return round(peak * frac.get(phase, 0.7))
-    frac = {"Base": 0.4, "Build": 0.55, "Peak": 0.7, "Taper": 0.45}
-    cap = min(race * 0.85, 32) if race >= 30 else race
-    floor = 10.0 if race >= 8 else race * 0.8
-    return round(max(floor, min(race * frac.get(phase, 0.4), cap)))
-
-
-def _phase_params(phase: str, race: float, is_race_week: bool = False,
-                  long_sport: str = "run") -> tuple[float, int]:
-    return _phase_scale(phase, is_race_week), _long_km(long_sport, race, phase)
 
 
 # Progression driven by the planner's week-to-week ramp (0..1 with recovery dips).
@@ -427,13 +375,13 @@ def _long_km_rel(long_sport: str, race: float, rel: float) -> int:
 
 
 # Phase-specific key workout titles (so weeks differ in intensity type, not just volume).
-RACE_NAME = {21.0975: "einen Halbmarathon", 42.195: "einen Marathon"}
+RACE_NAME = {21.0975: tr("a half marathon"), 42.195: tr("a marathon")}
 
 KEY_TITLE = {
-    ("run", "Base"): "Tempolauf / Fahrtspiel", ("run", "Build"): "Schwellen-Intervalle",
-    ("run", "Peak"): "VO₂max-Intervalle", ("run", "Taper"): "Kurze Schärfe",
-    ("bike", "Base"): "Rad – Sweetspot 3×12", ("bike", "Build"): "Rad – Schwelle 2×20",
-    ("bike", "Peak"): "Rad – VO₂max 5×4", ("bike", "Taper"): "Rad – kurze Öffner",
+    ("run", "Base"): tr("Tempo run / fartlek"), ("run", "Build"): tr("Threshold intervals"),
+    ("run", "Peak"): tr("VO₂max intervals"), ("run", "Taper"): tr("Short sharpener"),
+    ("bike", "Base"): tr("Bike – sweet spot 3×12"), ("bike", "Build"): tr("Bike – threshold 2×20"),
+    ("bike", "Peak"): tr("Bike – VO₂max 5×4"), ("bike", "Taper"): tr("Bike – short openers"),
 }
 
 
@@ -459,16 +407,16 @@ def _phase_week(template: dict[int, tuple], phase: str, is_race_week: bool = Fal
         if is_race_week and kind in ("quality", "long", "easy", "endurance"):
             # race week: everything very light, mostly rest + one opener
             if not seen_q:
-                out.append((wd, "opener", sp, "Kurzer Öffner", "mittel")); seen_q = True
+                out.append((wd, "opener", sp, tr("Short opener"), "moderate")); seen_q = True
             else:
-                out.append((wd, "rest", "run", "Ruhetag", "leicht"))
+                out.append((wd, "rest", "run", tr("Rest day"), "easy"))
         elif kind == "quality":
             if not seen_q:
-                out.append((wd, "opener", sp, "Kurzer Öffner", "mittel")); seen_q = True
+                out.append((wd, "opener", sp, tr("Short opener"), "moderate")); seen_q = True
             else:
-                out.append((wd, "rest", "run", "Ruhetag", "leicht"))
+                out.append((wd, "rest", "run", tr("Rest day"), "easy"))
         elif kind in ("easy", "endurance") and not easy_dropped:
-            out.append((wd, "rest", "run", "Ruhetag", "leicht")); easy_dropped = True
+            out.append((wd, "rest", "run", tr("Rest day"), "easy")); easy_dropped = True
         else:
             out.append((wd, kind, sp, title, inten))
     if is_race_week:        # strength as far away from the race as possible
@@ -478,7 +426,7 @@ def _phase_week(template: dict[int, tuple], phase: str, is_race_week: bool = Fal
         elif wd is None and n_strength:
             first = next((i for i, r in enumerate(out) if r[1] == "rest"), None)
             if first is not None:
-                out[first] = (first,) + STRENGTH["groß"]
+                out[first] = (first,) + STRENGTH["big"]
     return out
 
 
@@ -488,7 +436,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
     Multi-sport aware: reflects the athlete's ideal week, not run-only km."""
     ev = db.get_event(event_id)
     if not ev:
-        return {"error": "Event nicht gefunden"}
+        return {"error": tr("Event not found")}
     days_left = (dt.date.fromisoformat(ev["date"]) - dt.date.today()).days
     goal = {"id": ev["id"], "name": ev["name"], "date": ev["date"], "sport": ev["sport"],
             "target_km": ev["target_distance_km"], "goal_time_s": ev.get("goal_time_s"),
@@ -498,7 +446,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
     try:
         plan = _plan_for(goal)            # anchored: fixed start, phases fixed in calendar
     except Exception:  # noqa: BLE001
-        return {"error": "Plan konnte nicht erstellt werden"}
+        return {"error": tr("The plan could not be created")}
     if plan.get("error"):
         return {"error": plan["error"]}
 
@@ -527,7 +475,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
     for w in plan["weeks"]:
         phase, race_wk = w["phase"], w.get("is_race_week")
         rel = _week_rel(w, peak)
-        recovery = "Entlast" in (w.get("note") or "")
+        recovery = bool(w.get("recovery"))
         scale = _rel_scale(rel, race_wk)
         long_km = _long_km_rel(long_sport, race, rel)
         wctx = {**ctx, "long_km": long_km}
@@ -537,7 +485,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
         sess_list, key, q_idx = [], [], 0
         for wd, kind, sp, title, inten in layout:
             if kind == "rest":
-                det = {"dur": "Ruhetag", "dist": "", "text": "Erholung / Mobility"}
+                det = {"dur": tr("Rest day"), "dist": "", "text": tr("Recovery / mobility")}
             elif sp in ("run", "bike") and kind in ("quality", "long", "opener", "brick"):
                 role = "brick" if kind == "brick" else ("long" if kind == "long" else ("q1" if q_idx == 0 else "q2"))
                 if kind in ("quality", "opener"):
@@ -569,7 +517,7 @@ def plan_overview(event_id: int) -> dict[str, Any]:
             _mark_week_done(sess_list, acts_by_week.get(w["start"], []))
         # small strength is optional: it only counts once it is done
         counted = [s for s in sess_list if not s["rest"] and (
-            s.get("done") or not (s["sport"] == "strength" and _size(s["title"]) == "klein"))]
+            s.get("done") or not (s["sport"] == "strength" and _size(s["title"]) == "small"))]
         done_count = sum(1 for s in counted if s.get("done"))
         weeks.append({
             "week": w["week"], "date": w["start"], "phase": phase, "recovery": recovery,
@@ -601,7 +549,7 @@ def _run_paces(goal: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if goal and goal.get("goal_time_s") and (goal.get("target_km") or 0) >= 30 \
             and goal.get("sport") == "run":
         mp = goal["goal_time_s"] / goal["target_km"]
-    hm = (t["Halbmarathon"] / 21.0975) if t.get("Halbmarathon") else p10 + 12
+    hm = (t["Half marathon"] / 21.0975) if t.get(tr("Half marathon")) else p10 + 12
     f = analytics._fmt_pace
     return {"interval": f(p5), "tempo_lo": f(p10), "tempo_hi": f(p10 + 15),
             "easy_lo": f(p10 + 75), "easy_hi": f(p10 + 100), "easy_min_per_km": (p10 + 88) / 60,
@@ -635,87 +583,88 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
         mins = round(km * e_min)
         if phase == "Base":
             variants = [
-                ("Longrun (locker)", f"~{mins} min", f"{km} km", f"ruhig durchlaufen in {E}/km (Zone 2), Grundlage."),
-                ("Longrun (progressiv)", f"~{mins} min", f"{km} km", f"erste Hälfte locker, zweite Hälfte stetig auf {E}/km steigern."),
-                ("Longrun + Steigerungen", f"~{mins} min", f"{km} km", f"locker in {E}/km, danach 6×100 m Steigerung – Frische am Ende."),
+                (tr("Long run (easy)"), f"~{mins} min", f"{km} km", tr("steady all the way at {E}/km (zone 2), aerobic base.", E=E)),
+                (tr("Long run (progressive)"), f"~{mins} min", f"{km} km", tr("first half easy, second half building steadily to {E}/km.", E=E)),
+                (tr("Long run + strides"), f"~{mins} min", f"{km} km", tr("easy at {E}/km, then 6×100 m strides to finish fresh.", E=E)),
             ]
         elif phase == "Build":
             mp = _lerp(rel, 4, 12)
             variants = [
-                (f"Longrun + {mp} km MT", f"~{mins} min", f"{km} km", f"locker, die letzten {mp} km im Marathon-Tempo ({MP}/km)."),
-                ("Longrun (Negativsplit)", f"~{mins} min", f"{km} km", f"km {max(2, km - mp)}–{km} zügig Richtung Marathon-Tempo ({MP}/km)."),
-                ("Longrun (MT-Blöcke)", f"~{mins} min", f"{km} km", f"{max(2, mp // 2)}×2 km im Marathon-Tempo ({MP}/km) verteilt, Rest locker."),
-                ("Longrun (Fast Finish)", f"~{mins} min", f"{km} km", f"ruhig, die letzten 3 km flott Richtung HM-Tempo ({HM}/km) auslaufen."),
+                (tr("Long run + {mp} km at MP", mp=mp), f"~{mins} min", f"{km} km", tr("easy, the last {mp} km at marathon pace ({MP}/km).", mp=mp, MP=MP)),
+                (tr("Long run (negative split)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} brisk, towards marathon pace ({MP}/km).", a=max(2, km - mp), km=km, MP=MP)),
+                (tr("Long run (MP blocks)"), f"~{mins} min", f"{km} km", tr("{a}×2 km at marathon pace ({MP}/km) spread out, the rest easy.", a=max(2, mp // 2), MP=MP)),
+                (tr("Long run (fast finish)"), f"~{mins} min", f"{km} km", tr("steady, the last 3 km quick towards half marathon pace ({HM}/km).", HM=HM)),
             ]
         elif phase == "Peak":
             block = _lerp(rel, 12, 18); a = max(2, km - block)
             variants = [
-                ("Longrun (Renn-Simulation)", f"~{mins} min", f"{km} km", f"km {a}–{km} im Marathon-Tempo ({MP}/km), Rest locker."),
-                ("Longrun (HM+MP-Combo)", f"~{mins} min", f"{km} km", f"Mitte 5 km @ HM-Tempo ({HM}/km), danach {max(3, block // 2)} km @ MP ({MP}/km)."),
-                ("Longrun (MT-Blöcke lang)", f"~{mins} min", f"{km} km", f"3×{max(3, block // 3)} km @ Marathon-Tempo ({MP}/km), 2 km locker dazwischen."),
+                (tr("Long run (race simulation)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} at marathon pace ({MP}/km), the rest easy.", a=a, km=km, MP=MP)),
+                (tr("Long run (HM+MP combo)"), f"~{mins} min", f"{km} km", tr("5 km @ half marathon pace ({HM}/km) in the middle, then {a} km @ MP ({MP}/km).", HM=HM, a=max(3, block // 2), MP=MP)),
+                (tr("Long run (long MP blocks)"), f"~{mins} min", f"{km} km", tr("3×{a} km @ marathon pace ({MP}/km), 2 km easy in between.", a=max(3, block // 3), MP=MP)),
             ]
         else:  # Taper
-            variants = [("Longrun (Taper)", f"~{mins} min", f"{km} km", f"kurz & ruhig, letzte 3 km bei {MP}/km anziehen.")]
+            variants = [(tr("Long run (taper)"), f"~{mins} min", f"{km} km", tr("short and easy, pick it up to {MP}/km for the last 3 km.", MP=MP))]
         out = pick(variants)
         if phase in ("Build", "Peak") and km >= 20:  # the gut needs training too
-            out["text"] += " Verpflegung üben: ab ~40 min alle 30 min ein Gel + Schluck Wasser, wie am Renntag."
+            out["text"] += tr(" Practise fuelling: from ~40 min on, every 30 min one gel and a sip of water, as on race "
+                              "day.")
         return out
 
     if role == "q1":  # threshold / marathon-specific family
         if phase == "Base":
             m = _lerp(rel, 12, 22)
             return pick([
-                ("Tempolauf", "~50 min", "~10 km", f"15 min ein · {m} min am Schwellentempo ({T}/km) · 10 min aus."),
-                ("Cruise-Intervalle", "~50 min", "~10 km", f"15 min ein · 3×{max(4, m // 3)} min @ {T}/km, 90 s Trab · aus."),
-                ("Progressiver Dauerlauf", "~55 min", "~11 km", f"letzte {max(6, m // 2)} min stetig auf Schwellentempo ({T}/km) steigern."),
-                ("Steady-State-Lauf", "~55 min", "~11 km", f"20 min ein · {max(6, m - 4)} min zügig-gleichmäßig knapp unter Schwelle ({MP}/km) · aus."),
+                (tr("Tempo run"), "~50 min", "~10 km", tr("15 min warm-up · {m} min at threshold pace ({T}/km) · 10 min cool-down.", m=m, T=T)),
+                (tr("Cruise intervals"), "~50 min", "~10 km", tr("15 min warm-up · 3×{a} min @ {T}/km, 90 s jog · cool-down.", a=max(4, m // 3), T=T)),
+                (tr("Progression run"), "~55 min", "~11 km", tr("build steadily to threshold pace over the last {a} min ({T}/km).", a=max(6, m // 2), T=T)),
+                (tr("Steady-state run"), "~55 min", "~11 km", tr("20 min warm-up · {a} min brisk and even, just below threshold ({MP}/km) · cool-down.", a=max(6, m - 4), MP=MP)),
             ])
         if phase == "Build":
             b = _lerp(rel, 12, 20)
             return pick([
-                ("LT-Intervalle (Schwelle)", "~60 min", "~12 km", f"15 min ein · 2×{b} min an der Schwelle ({T}/km), 3 min Trab · aus."),
-                ("Schwellen-Cruise", "~60 min", "~12 km", f"15 min ein · {max(3, b // 4)}×5 min @ {T}/km, 60–90 s Trab · aus."),
-                ("Tempo-Dauerlauf", "~60 min", "~12 km", f"15 min ein · {b + 4} min durchgehend am Schwellentempo ({T}/km) · aus."),
-                ("Wechseltempo (MP/HM)", "~65 min", "~13 km", f"15 min ein · {max(3, b // 3)}×(1 km @ HM {HM} / 1 km @ MP {MP}) · aus."),
-                ("Marathon-Kraft (Strength)", "~70 min", "~14 km", f"15 min ein · {max(4, b // 3)}×1 km @ MP-Tempo ({MP}/km), nur 400 m Trab · aus (Hansons)."),
+                (tr("LT intervals (threshold)"), "~60 min", "~12 km", tr("15 min warm-up · 2×{b} min at threshold ({T}/km), 3 min jog · cool-down.", b=b, T=T)),
+                (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=max(3, b // 4), T=T)),
+                (tr("Continuous tempo run"), "~60 min", "~12 km", tr("15 min warm-up · {a} min non-stop at threshold pace ({T}/km) · cool-down.", a=b + 4, T=T)),
+                (tr("Alternating pace (MP/HM)"), "~65 min", "~13 km", tr("15 min warm-up · {a}×(1 km @ HM {HM} / 1 km @ MP {MP}) · cool-down.", a=max(3, b // 3), HM=HM, MP=MP)),
+                (tr("Marathon strength"), "~70 min", "~14 km", tr("15 min warm-up · {a}×1 km @ marathon pace ({MP}/km), only 400 m jog · cool-down (Hansons).", a=max(4, b // 3), MP=MP)),
             ])
         if phase == "Peak":
             km = _lerp(rel, 6, 10)
             return pick([
-                ("Renntempo-Dauerlauf", "~65 min", "~13 km", f"15 min ein · {km} km im Marathon-Tempo ({MP}/km) · aus."),
-                ("Marathon-Tempo-Blöcke", "~65 min", "~13 km", f"15 min ein · 2×{max(2, km // 2)} km @ {MP}/km, 3 min Trab · aus."),
-                ("HM-Tempo-Test", "~60 min", "~12 km", f"15 min ein · {max(4, km - 2)} km im HM-Tempo ({HM}/km) · aus."),
-                ("MP/HM-Wechsel lang", "~70 min", "~14 km", f"15 min ein · {max(2, km // 3)}×(2 km @ MP {MP} / 1 km @ HM {HM}) · aus."),
+                (tr("Race pace run"), "~65 min", "~13 km", tr("15 min warm-up · {km} km at marathon pace ({MP}/km) · cool-down.", km=km, MP=MP)),
+                (tr("Marathon pace blocks"), "~65 min", "~13 km", tr("15 min warm-up · 2×{a} km @ {MP}/km, 3 min jog · cool-down.", a=max(2, km // 2), MP=MP)),
+                (tr("Half marathon pace test"), "~60 min", "~12 km", tr("15 min warm-up · {a} km at half marathon pace ({HM}/km) · cool-down.", a=max(4, km - 2), HM=HM)),
+                (tr("Long MP/HM alternation"), "~70 min", "~14 km", tr("15 min warm-up · {a}×(2 km @ MP {MP} / 1 km @ HM {HM}) · cool-down.", a=max(2, km // 3), MP=MP, HM=HM)),
             ])
-        return pick([("Kurzer Öffner", "~35 min", "~7 km", f"10 min ein · 4×1 min zügig ({T}/km) · locker aus.")])
+        return pick([(tr("Short opener"), "~35 min", "~7 km", tr("10 min warm-up · 4×1 min brisk ({T}/km) · easy cool-down.", T=T))])
 
     # role == "q2": VO2max / interval family
     if phase == "Base":
         r = _lerp(rel, 6, 10)
         return pick([
-            ("Fahrtspiel", "~45 min", "~9 km", f"{r}×(1 min zügig / 1 min locker) im welligen Gelände, nach Gefühl."),
-            ("Steigerungen + Reize", "~45 min", "~9 km", f"6×100 m Steigerung · dann {max(4, r - 2)}×1 min zügig ({I}/km) / 2 min Trab."),
-            ("Hügelsprints", "~40 min", "~8 km", f"{r + 2}×20 s bergauf kräftig / locker zurück traben · Technikfokus."),
-            ("Strides + 200er", "~45 min", "~9 km", f"locker · {max(4, r - 1)}×200 m flott ({I}/km) / 200 m Trab – Beinschnelligkeit."),
+            (tr("Fartlek"), "~45 min", "~9 km", tr("{r}×(1 min brisk / 1 min easy) on rolling terrain, by feel.", r=r)),
+            (tr("Strides + short efforts"), "~45 min", "~9 km", tr("6×100 m strides · then {a}×1 min brisk ({I}/km) / 2 min jog.", a=max(4, r - 2), I=I)),
+            (tr("Hill sprints"), "~40 min", "~8 km", tr("{a}×20 s hard uphill / easy jog back down · focus on form.", a=r + 2)),
+            (tr("Strides + 200s"), "~45 min", "~9 km", tr("easy · {a}×200 m quick ({I}/km) / 200 m jog, for leg speed.", a=max(4, r - 1), I=I)),
         ])
     if phase == "Build":
         r = _lerp(rel, 5, 8)
         return pick([
-            ("Kraftausdauer-Intervalle", "~55 min", "~11 km", f"15 min ein · {r}×1000 m @ {T}/km (400 m Trab) · aus."),
-            ("VO₂max 800er", "~55 min", "~11 km", f"15 min ein · {r + 2}×800 m @ {I}/km (2 min Trab) · aus."),
-            ("3-min-Intervalle", "~55 min", "~11 km", f"15 min ein · {max(4, r)}×3 min @ {I}/km / 2 min Trab · aus."),
-            ("Yasso 800er", "~60 min", "~12 km", f"15 min ein · {r + 2}×800 m gleichmäßig hart ({I}/km) / 400 m Trab · aus (Yasso)."),
-            ("Mile-Repeats", "~60 min", "~12 km", f"15 min ein · {max(3, r - 1)}×1600 m @ 10k-Tempo ({T}/km) (600 m Trab) · aus."),
+            (tr("Strength endurance intervals"), "~55 min", "~11 km", tr("15 min warm-up · {r}×1000 m @ {T}/km (400 m jog) · cool-down.", r=r, T=T)),
+            (tr("VO₂max 800s"), "~55 min", "~11 km", tr("15 min warm-up · {a}×800 m @ {I}/km (2 min jog) · cool-down.", a=r + 2, I=I)),
+            (tr("3-min intervals"), "~55 min", "~11 km", tr("15 min warm-up · {a}×3 min @ {I}/km / 2 min jog · cool-down.", a=max(4, r), I=I)),
+            (tr("Yasso 800s"), "~60 min", "~12 km", tr("15 min warm-up · {a}×800 m evenly hard ({I}/km) / 400 m jog · cool-down (Yasso).", a=r + 2, I=I)),
+            (tr("Mile repeats"), "~60 min", "~12 km", tr("15 min warm-up · {a}×1600 m @ 10k pace ({T}/km) (600 m jog) · cool-down.", a=max(3, r - 1), T=T)),
         ])
     if phase == "Peak":
         r = _lerp(rel, 5, 6); rep = 1000 if rel < 0.6 else 1200
         return pick([
-            ("VO₂max-Intervalle", "~55 min", "~11 km", f"15 min ein · {r}×{rep} m @ {I}/km (2–3 min Trab) · aus."),
-            ("1200er @ VO₂max", "~55 min", "~11 km", f"15 min ein · 5×1200 m @ {I}/km (3 min Trab) · aus."),
-            ("400er-Sätze", "~50 min", "~10 km", f"15 min ein · 3×(4×400 m) @ {I}/km schnell, 200 m Trab / 3 min Satzpause · aus."),
-            ("2000er @ 5-10k", "~60 min", "~12 km", f"15 min ein · 3×2000 m @ 5–10k-Tempo ({I}/km) (3 min Trab) · aus."),
+            (tr("VO₂max intervals"), "~55 min", "~11 km", tr("15 min warm-up · {r}×{rep} m @ {I}/km (2–3 min jog) · cool-down.", r=r, rep=rep, I=I)),
+            (tr("1200s @ VO₂max"), "~55 min", "~11 km", tr("15 min warm-up · 5×1200 m @ {I}/km (3 min jog) · cool-down.", I=I)),
+            (tr("400 m sets"), "~50 min", "~10 km", tr("15 min warm-up · 3×(4×400 m) @ {I}/km fast, 200 m jog / 3 min between sets · cool-down.", I=I)),
+            (tr("2000s @ 5-10k"), "~60 min", "~12 km", tr("15 min warm-up · 3×2000 m @ 5–10k pace ({I}/km) (3 min jog) · cool-down.", I=I)),
         ])
-    return pick([("Schärfe", "~30 min", "~6 km", f"5×1 min zügig ({I}/km) / 2 min locker – Beine wecken.")])
+    return pick([(tr("Sharpener"), "~30 min", "~6 km", tr("5×1 min brisk ({I}/km) / 2 min easy, to wake up the legs.", I=I))])
 
 
 def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: int,
@@ -728,33 +677,33 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
         mins = round(long_km / 28 * 60)
         dur = f"~{mins} min" if mins < 90 else f"~{round(mins / 60, 1):g} h"
         if phase == "Base":
-            text = f"ruhig in Zone 2{w(.56, .75)}, gleichmäßig, TF 85–95."
+            text = tr("steady in zone 2{a}, even effort, cadence 85–95.", a=w(.56, .75))
         elif phase == "Build":
             m = _lerp(rel, 20, 45)
-            text = f"lange Ausfahrt, {m} min im Sweetspot{w(.88, .93)} eingestreut."
+            text = tr("long ride with {m} min at sweet spot{a} mixed in.", m=m, a=w(.88, .93))
         elif phase == "Peak":
-            text = f"Renn-Simulation: 3×15 min am Renn-Watt{w(.9, .98)}, Verpflegung üben."
+            text = tr("race simulation: 3×15 min at race watts{a}, practise fuelling.", a=w(.9, .98))
         else:
-            text = f"kürzer & locker, 3×2 min Öffner{w(.95, 1.05)}."
-        return {"dur": dur, "dist": f"~{long_km} km", "text": text, "_title": "Lange Radausfahrt"}
+            text = tr("shorter and easy, 3×2 min openers{a}.", a=w(.95, 1.05))
+        return {"dur": dur, "dist": f"~{long_km} km", "text": text, "_title": tr("Long bike ride")}
     if role == "q1":  # sweetspot / threshold
         if phase == "Base":
             r = _lerp(rel, 3, 4)
-            return {"dur": "~75 min", "dist": "~35 km", "_title": "Rad – Sweetspot",
-                    "text": f"20 min ein · {r}×12 min Sweetspot{w(.88, .93)} (5 min locker) · aus."}
+            return {"dur": "~75 min", "dist": "~35 km", "_title": tr("Bike – sweet spot"),
+                    "text": tr("20 min warm-up · {r}×12 min sweet spot{a} (5 min easy) · cool-down.", r=r, a=w(.88, .93))}
         if phase == "Build":
             r = _lerp(rel, 2, 3)
             bvar = [
-                ("Rad – Schwelle", f"20 min ein · {r}×20 min an der Schwelle{w(.95, 1.05)} (5 min locker) · aus."),
-                ("Rad – Over-Unders", f"20 min ein · {max(2, r)}×10 min (2 min über/1 min unter Schwelle{w(.95, 1.08)}) · aus."),
-                ("Rad – Sweetspot lang", f"20 min ein · {r + 1}×15 min Sweetspot{w(.88, .94)} (4 min locker) · aus."),
+                (tr("Bike – threshold"), tr("20 min warm-up · {r}×20 min at threshold{a} (5 min easy) · cool-down.", r=r, a=w(.95, 1.05))),
+                (tr("Bike – over-unders"), tr("20 min warm-up · {a}×10 min (2 min over/1 min under threshold{b}) · cool-down.", a=max(2, r), b=w(.95, 1.08))),
+                (tr("Bike – long sweet spot"), tr("20 min warm-up · {a}×15 min sweet spot{b} (4 min easy) · cool-down.", a=r + 1, b=w(.88, .94))),
             ][v]
             return {"dur": "~80 min", "dist": "~38 km", "_title": bvar[0], "text": bvar[1]}
         if phase == "Peak":
-            return {"dur": "~80 min", "dist": "~38 km", "_title": "Rad – Renn-Watt",
-                    "text": f"20 min ein · 3×12 min am Renn-Watt{w(.9, .98)} · aus."}
-        return {"dur": "~45 min", "dist": "~18 km", "_title": "Rad – Öffner",
-                "text": f"3×2 min zügig{w(.95, 1.05)} / 3 min locker – Beine wecken."}
+            return {"dur": "~80 min", "dist": "~38 km", "_title": tr("Bike – race watts"),
+                    "text": tr("20 min warm-up · 3×12 min at race watts{a} · cool-down.", a=w(.9, .98))}
+        return {"dur": "~45 min", "dist": "~18 km", "_title": tr("Bike – openers"),
+                "text": tr("3×2 min brisk{a} / 3 min easy, to wake up the legs.", a=w(.95, 1.05))}
     if role == "q2":  # the hard trainer session (joint-friendly intensity), rotating
         def pick(vs):
             t = vs[week % len(vs)]
@@ -762,31 +711,33 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
         if phase == "Base":
             r = _lerp(rel, 3, 4)
             return pick([
-                ("Rad – Sweetspot", "~70 min", "~32 km", f"15 min ein · {r}×12 min Sweetspot{w(.88, .93)} (4 min locker) · aus."),
-                ("Rad – Tempo-Blöcke", "~70 min", "~32 km", f"15 min ein · 2×{15 + 5 * (r - 3)} min Tempo{w(.76, .87)} (5 min locker) · aus."),
-                ("Rad – Over-Unders", "~65 min", "~30 km", f"15 min ein · {r}×6 min (2 min über{w(1.0, 1.05)} / 1 min unter{w(.88, .92)}) · aus."),
-                ("Rad – Trittfrequenz + Antritte", "~65 min", "~28 km", f"10 min ein · 5×1 min TF 110+ (1 min locker) · 6×15 s Antritte{w(1.2, 1.6)} (75 s locker) · 2×10 min Sweetspot{w(.88, .93)} (4 min locker) · aus."),
+                (tr("Bike – sweet spot"), "~70 min", "~32 km", tr("15 min warm-up · {r}×12 min sweet spot{a} (4 min easy) · cool-down.", r=r, a=w(.88, .93))),
+                (tr("Bike – tempo blocks"), "~70 min", "~32 km", tr("15 min warm-up · 2×{a} min tempo{b} (5 min easy) · cool-down.", a=15 + 5 * (r - 3), b=w(.76, .87))),
+                (tr("Bike – over-unders"), "~65 min", "~30 km", tr("15 min warm-up · {r}×6 min (2 min over{a} / 1 min under{b}) · cool-down.", r=r, a=w(1.0, 1.05), b=w(.88, .92))),
+                (tr("Bike – cadence + sprints"), "~65 min", "~28 km", tr("10 min warm-up · 5×1 min cadence 110+ (1 min easy) · 6×15 s sprints{a} (75 s easy) · 2×10 "
+                                                                           "min sweet spot{b} (4 min easy) · cool-down.", a=w(1.2, 1.6), b=w(.88, .93))),
             ])
         if phase == "Build":
             r = _lerp(rel, 4, 6)
             return pick([
-                ("Rad – VO₂max 3-min", "~65 min", "~30 km", f"15 min ein · {r}×3 min VO₂max{w(1.06, 1.15)} (3 min locker) · aus."),
-                ("Rad – 30/30", "~60 min", "~28 km", f"15 min ein · 3×{r + 4}×(30 s hart{w(1.15, 1.3)} / 30 s locker), 5 min zw. Sätzen · aus."),
-                ("Rad – VO₂max 5-min", "~70 min", "~32 km", f"15 min ein · {max(3, r - 1)}×5 min VO₂max{w(1.05, 1.12)} (4 min locker) · aus."),
-                ("Rad – Schwelle", "~70 min", "~32 km", f"15 min ein · 2×{12 + 2 * (r - 4)} min an der Schwelle{w(.95, 1.03)} (5 min locker) · aus."),
+                (tr("Bike – VO₂max 3 min"), "~65 min", "~30 km", tr("15 min warm-up · {r}×3 min VO₂max{a} (3 min easy) · cool-down.", r=r, a=w(1.06, 1.15))),
+                (tr("Bike – 30/30"), "~60 min", "~28 km", tr("15 min warm-up · 3×{a}×(30 s hard{b} / 30 s easy), 5 min between sets · cool-down.", a=r + 4, b=w(1.15, 1.3))),
+                (tr("Bike – VO₂max 5 min"), "~70 min", "~32 km", tr("15 min warm-up · {a}×5 min VO₂max{b} (4 min easy) · cool-down.", a=max(3, r - 1), b=w(1.05, 1.12))),
+                (tr("Bike – threshold"), "~70 min", "~32 km", tr("15 min warm-up · 2×{a} min at threshold{b} (5 min easy) · cool-down.", a=12 + 2 * (r - 4), b=w(.95, 1.03))),
             ])
         if phase == "Peak":
             r = _lerp(rel, 5, 6)
             return pick([
-                ("Rad – VO₂max 4-min", "~65 min", "~30 km", f"15 min ein · {r}×4 min hart{w(1.06, 1.2)} (4 min locker) · aus."),
-                ("Rad – 40/20", "~60 min", "~28 km", f"15 min ein · 3×8×(40 s hart{w(1.1, 1.25)} / 20 s locker), 5 min zw. Sätzen · aus."),
-                ("Rad – Schwelle kurz", "~60 min", "~28 km", f"15 min ein · 3×8 min an der Schwelle{w(.97, 1.03)} (4 min locker) · aus."),
+                (tr("Bike – VO₂max 4 min"), "~65 min", "~30 km", tr("15 min warm-up · {r}×4 min hard{a} (4 min easy) · cool-down.", r=r, a=w(1.06, 1.2))),
+                (tr("Bike – 40/20"), "~60 min", "~28 km", tr("15 min warm-up · 3×8×(40 s hard{a} / 20 s easy), 5 min between sets · cool-down.", a=w(1.1, 1.25))),
+                (tr("Bike – short threshold"), "~60 min", "~28 km", tr("15 min warm-up · 3×8 min at threshold{a} (4 min easy) · cool-down.", a=w(.97, 1.03))),
             ])
-        return {"dur": "~40 min", "dist": "~16 km", "_title": "Rad – Schärfe",
-                "text": f"4×1 min zügig{w(1.05, 1.15)} / 2 min locker."}
+        return {"dur": "~40 min", "dist": "~16 km", "_title": tr("Bike – sharpener"),
+                "text": tr("4×1 min brisk{a} / 2 min easy.", a=w(1.05, 1.15))}
     # brick
-    return {"dur": "~90 min", "dist": "~40 km + 3 km", "_title": "Brick (Rad→Lauf)",
-            "text": f"60–75 min Rad im Renntempo{w(.85, .95)}, direkt danach 3–5 km Lauf ins Renntempo."}
+    return {"dur": "~90 min", "dist": "~40 km + 3 km", "_title": tr("Brick (bike→run)"),
+            "text": tr("60–75 min on the bike at race effort{a}, then straight into a 3–5 km run, building to race "
+                       "pace.", a=w(.85, .95))}
 
 
 def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dict[str, str]:
@@ -795,30 +746,30 @@ def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dic
     long_km = ctx.get("long_km")
     tl = title.lower()
     if kind == "rest":
-        return {"dur": "Ruhetag", "dist": "", "text": "Mobility, Dehnen, ggf. Kraft/Core. Erholung ist Teil des Trainings."}
+        return {"dur": tr("Rest day"), "dist": "", "text": tr("Mobility, stretching, maybe strength or core. Recovery is part of training.")}
     if sport == "strength":
-        if _size(title) == "klein":
-            return {"dur": "20–30 min", "dist": "", "fixed": True, "text": "Rumpf, Hüfte und Stabilität. Darf ausfallen, wenn es nicht passt."}
+        if _size(title) == "small":
+            return {"dur": "20–30 min", "dist": "", "fixed": True, "text": tr("Core, hips and stability. Fine to skip if it does not fit.")}
         return {"dur": f"{BIG_MIN}–60 min", "dist": "", "fixed": True,
-                "text": f"Grundübungen für Beine, Rücken und Rumpf. Mindestens {BIG_MIN} min."}
+                "text": tr("Basic lifts for legs, back and core. At least {BIG_MIN} min.", BIG_MIN=BIG_MIN)}
     if sport == "run":
         emin = p["easy_min_per_km"] if p else 5.6
         km = lambda mn: round(mn / emin)
         if kind == "long":
             k = max(long_km or 0, 12)  # sensible floor – a longrun is never 3 km
             return {"dur": f"~{round(k * emin)} min", "dist": f"{k:g} km",
-                    "text": f"ruhig in {p['easy_lo']}–{p['easy_hi']}/km, Zone 2, gleichmäßig, unterhaltungsfähig." if p else "ruhiger langer Dauerlauf, Zone 2."}
+                    "text": tr("steady at {a}–{b}/km, zone 2, even effort, able to talk.", a=p['easy_lo'], b=p['easy_hi']) if p else tr("steady long run, zone 2.")}
         if kind == "quality" and ("interval" in tl or "vo" in tl):
             return {"dur": "~60 min", "dist": "~12 km",
-                    "text": f"15 min einlaufen · 5–6×1000 m @ {p['interval']}/km (10k-Tempo), 2–3 min Trab · 10 min auslaufen." if p else "15 min ein · 5–6×1000 m hart · 10 min aus."}
+                    "text": tr("15 min warm-up · 5–6×1000 m @ {a}/km (10k pace), 2–3 min jog · 10 min cool-down.", a=p['interval']) if p else tr("15 min warm-up · 5–6×1000 m hard · 10 min cool-down.")}
         if kind == "quality":
             return {"dur": "~55 min", "dist": "~11 km",
-                    "text": f"15 min einlaufen · 20–30 min Schwellentempo {p['tempo_lo']}–{p['tempo_hi']}/km · 10 min auslaufen." if p else "15 min ein · 25 min Tempo · 10 min aus."}
+                    "text": tr("15 min warm-up · 20–30 min at threshold pace {a}–{b}/km · 10 min cool-down.", a=p['tempo_lo'], b=p['tempo_hi']) if p else tr("15 min warm-up · 25 min tempo · 10 min cool-down.")}
         if kind == "recovery":
             return {"dur": "30–40 min", "dist": f"{km(30)}–{km(40)} km",
-                    "text": f"sehr locker, langsamer als {p['easy_hi']}/km – reine Erholung." if p else "sehr locker, reine Erholung."}
+                    "text": tr("very easy, slower than {a}/km, recovery only.", a=p['easy_hi']) if p else tr("very easy, recovery only.")}
         return {"dur": "45–60 min", "dist": f"{km(45)}–{km(60)} km",
-                "text": f"locker in {p['easy_lo']}–{p['easy_hi']}/km, Zone 2 (plaudern möglich)." if p else "lockerer Dauerlauf, Zone 2."}
+                "text": tr("easy at {a}–{b}/km, zone 2 (you can still chat).", a=p['easy_lo'], b=p['easy_hi']) if p else tr("easy run, zone 2.")}
     if sport == "bike":
         ftp = ctx.get("ftp")
         w = lambda lo, hi: f" (~{round(ftp * lo)}–{round(ftp * hi)} W)" if ftp else ""
@@ -830,34 +781,34 @@ def _prescription(sport: str, kind: str, title: str, ctx: dict[str, Any]) -> dic
                 dist = f"~{lk:g} km"
             else:
                 dur, dist = "2–3 h", "~60–90 km"
-            return {"dur": dur, "dist": dist, "text": f"ruhig in Zone 2{w(0.56, 0.75)}, Trittfrequenz 85–95, alle 20–30 min essen & trinken."}
+            return {"dur": dur, "dist": dist, "text": tr("steady in zone 2{a}, cadence 85–95, eat and drink every 20–30 min.", a=w(0.56, 0.75))}
         if kind == "opener":
-            return {"dur": "~40 min", "dist": "~18 km", "text": "20 min locker · 3×2 min zügig / 3 min locker · ausrollen (Beine wecken)."}
+            return {"dur": "~40 min", "dist": "~18 km", "text": tr("20 min easy · 3×2 min brisk / 3 min easy · spin down (wake up the legs).")}
         if kind == "quality" and "sweet" in tl:
-            return {"dur": "~75 min", "dist": "~35 km", "text": f"20 min einrollen · 3×12 min Sweetspot{w(0.88, 0.93)} / 5 min locker · ausrollen."}
+            return {"dur": "~75 min", "dist": "~35 km", "text": tr("20 min warm-up · 3×12 min sweet spot{a} / 5 min easy · spin down.", a=w(0.88, 0.93))}
         if kind == "quality":
-            return {"dur": "~75 min", "dist": "~38 km", "text": f"20 min einrollen · 2×20 min Schwelle{w(0.95, 1.05)} (oder 5×4 min VO₂max{w(1.06, 1.2)}) · ausrollen."}
+            return {"dur": "~75 min", "dist": "~38 km", "text": tr("20 min warm-up · 2×20 min threshold{a} (or 5×4 min VO₂max{b}) · spin down.", a=w(0.95, 1.05), b=w(1.06, 1.2))}
         if kind == "recovery":
-            return {"dur": "45 min", "dist": "~18 km", "text": f"sehr locker rollen, Zone 1{w(0.3, 0.55)} – Beine ausschütteln."}
-        return {"dur": "60–90 min", "dist": "~28–42 km", "text": f"Grundlage Zone 2{w(0.56, 0.75)}, gleichmäßig, ruhige hohe Trittfrequenz."}
+            return {"dur": "45 min", "dist": "~18 km", "text": tr("very easy spin, zone 1{a}, to loosen the legs.", a=w(0.3, 0.55))}
+        return {"dur": "60–90 min", "dist": "~28–42 km", "text": tr("endurance zone 2{a}, even effort, smooth high cadence.", a=w(0.56, 0.75))}
     if sport == "swim":
         if kind == "quality":
-            return {"dur": "~45 min", "dist": "~1800 m", "text": "200 m ein · 8–10×100 m zügig / 20 s Pause · 100 m aus (Technik halten)."}
-        return {"dur": "~40 min", "dist": "1500–2500 m", "text": "locker mit Technikfokus (Abschläge, ruhige Wasserlage)."}
-    return {"dur": "45 min", "dist": "", "text": "Mobility / Kraft."}
+            return {"dur": "~45 min", "dist": "~1800 m", "text": tr("200 m warm-up · 8–10×100 m brisk / 20 s rest · 100 m cool-down (keep your form).")}
+        return {"dur": "~40 min", "dist": "1500–2500 m", "text": tr("easy with a focus on technique (push-offs, calm body position).")}
+    return {"dur": "45 min", "dist": "", "text": tr("Mobility / strength.")}
 
 
 SESSION_DEF = {
-    ("long", "run"): ("long", "run", "Longrun", "mittel"),
-    ("long", "bike"): ("long", "bike", "Lange Radausfahrt", "mittel"),
-    ("quality", "run"): ("quality", "run", "Intervalle (VO₂max)", "hart"),
-    ("quality", "bike"): ("quality", "bike", "Rad – Sweetspot/Schwelle", "hart"),
-    ("easy", "run"): ("easy", "run", "Lockerer Dauerlauf", "leicht"),
-    ("endurance", "bike"): ("endurance", "bike", "Rad – Grundlage (GA1)", "leicht"),
-    ("easy", "swim"): ("easy", "swim", "Lockeres Schwimmen", "leicht"),
-    ("strength", "strength"): STRENGTH["groß"],
-    ("brick", "bike"): ("brick", "bike", "Brick (Rad→Lauf)", "hart"),
-    ("rest", "run"): ("rest", "run", "Ruhetag / Mobility", "leicht"),
+    ("long", "run"): ("long", "run", tr("Long run"), "moderate"),
+    ("long", "bike"): ("long", "bike", tr("Long bike ride"), "moderate"),
+    ("quality", "run"): ("quality", "run", tr("Intervals (VO₂max)"), "hard"),
+    ("quality", "bike"): ("quality", "bike", tr("Bike – sweet spot/threshold"), "hard"),
+    ("easy", "run"): ("easy", "run", tr("Easy run"), "easy"),
+    ("endurance", "bike"): ("endurance", "bike", tr("Bike – endurance (zone 2)"), "easy"),
+    ("easy", "swim"): ("easy", "swim", tr("Easy swim"), "easy"),
+    ("strength", "strength"): STRENGTH["big"],
+    ("brick", "bike"): ("brick", "bike", tr("Brick (bike→run)"), "hard"),
+    ("rest", "run"): ("rest", "run", tr("Rest day / mobility"), "easy"),
 }
 
 
@@ -911,9 +862,9 @@ def _mark_week_done(sessions_list: list[dict[str, Any]], week_acts: list[dict[st
     for s in sessions_list:
         s["done"] = False
     strength = sorted((s for s in sessions_list if s["sport"] == "strength" and s["kind"] != "rest"),
-                      key=lambda s: _size(s["title"]))     # groß before klein
+                      key=lambda s: _size(s["title"]))     # big before small
     for s in strength:
-        hit = "groß" if "groß" in sizes else "klein" if _size(s["title"]) == "klein" and "klein" in sizes else None
+        hit = "big" if "big" in sizes else "small" if _size(s["title"]) == "small" and "small" in sizes else None
         if hit:
             sizes.remove(hit); s["done"] = True
     # key sessions (long/quality) claim first in the flexible pass
@@ -942,7 +893,7 @@ def _is_real_edit(ov: dict[str, Any] | None, template_day: tuple) -> bool:
     """True only if an override genuinely changes the day vs the planned session
     (different sport/kind, or a scaled duration). A whole-week rebalance writes
     overrides that keep the same sport/kind, so those don't count as 'you changed
-    this' — avoids a misleading 'angepasst' on days you never touched."""
+    this' — avoids a misleading 'changed' mark on days you never touched."""
     if not ov:
         return False
     if (ov.get("scale") or 1.0) != 1.0:
@@ -1065,7 +1016,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     # consume ideal sessions already covered. A rest day covers nothing. Strength has its
     # own count: one big session, the rest small (a second big one covers a small one).
     remaining = [x for x in _ideal_sessions(quota, goal["sport"]) if x[1] != "strength"]
-    need_big = n_strength >= 1 and not any(z == "groß" for _, z in have)
+    need_big = n_strength >= 1 and not any(z == "big" for _, z in have)
     need_small = 0 if race_week else max(0, n_strength - 1 - (len(have) - (0 if need_big else 1)))
     for kind, sport in covered:
         cls = _cls(kind)
@@ -1160,9 +1111,9 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
             days[d] = sess
         rows = {dt.date.fromisoformat(iso).weekday(): f for iso, f in fixed.items()}
         rows.update({d.weekday(): s for d, s in days.items()})
-        sec = _place_second(rows, ([] if placed_big else ["groß"]) + ["klein"] * need_small,
+        sec = _place_second(rows, ([] if placed_big else ["big"]) + ["small"] * need_small,
                             may_second, {wd for wd, _ in have})
-        return days, sec, placed_big or any(x[2] == "Kraft groß" for x in sec.values())
+        return days, sec, placed_big or any(x[2] == tr("Strength (big)") for x in sec.values())
 
     # own day if that costs no run, else as a second session, else own day after all
     easy_runs = sum(1 for s in remaining if s[1] == "run")
@@ -1174,7 +1125,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         kd = SESSION_DEF.get((kind, sport)) or SESSION_DEF[("rest", "run")]
         db.set_override(d.isoformat(), kd[1], kd[0], kd[2], kd[3], auto=True)
         if d.weekday() in may_second:
-            x = new_seconds.get(d.weekday(), ("none", "strength", "", "leicht"))
+            x = new_seconds.get(d.weekday(), ("none", "strength", "", "easy"))
             db.set_second(d.isoformat(), x[1], x[0], x[2], x[3], auto=True)
 
     result = build()
@@ -1193,7 +1144,7 @@ def _goal() -> dict[str, Any]:
                     "days_left": (d - today).days, "is_default": False}
     # default: Olympic triathlon in ~3 months
     d = today + dt.timedelta(days=90)
-    return {"name": "Olympischer Triathlon (Default)", "date": d.isoformat(),
+    return {"name": tr("Olympic triathlon (default)"), "date": d.isoformat(),
             "sport": "tri", "target_km": 10.0, "days_left": 90, "is_default": True,
             "config": None}
 
@@ -1240,7 +1191,7 @@ def _day_summary(n_days: int = 9) -> dict[str, dict[str, Any]]:
             "sport": a["sport"], "dur": dur, "km": (a.get("distance_m") or 0) / 1000.0,
             "name": a.get("name"), "hard": dur > 0 and z45 / dur > 0.2, "long": dur > 5400,
             "recovery": _is_recovery(st, dur), "z45": z45,
-            "label": TYPE_DE.get(st) or SPORT_DE.get(a["sport"], a["sport"])})
+            "label": TYPE_NAME.get(st) or SPORT_NAME.get(a["sport"], a["sport"])})
     return {d: _sum_acts(acts) for d, acts in by.items()}
 
 
@@ -1295,33 +1246,33 @@ def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
         return None
     act = day["by_sport"].get(sport)
     if not act:
-        others = ", ".join(SPORT_DE.get(s, s) for s in day["by_sport"])
-        return {"ok": None, "short": "anderer Sport", "text": f"Geplant war {title}, gemacht: {others}."}
+        others = join(", ", [SPORT_NAME.get(s, s) for s in sorted(day["by_sport"])])
+        return {"ok": None, "short": tr("other sport"), "text": tr("Planned: {title}, done: {others}.", title=title, others=others)}
     hard_min = round(act["z45"] / 60)
     if sport == "strength":
         mins = round(act["dur"] / 60)
-        if _size(title) == "groß" and act["dur"] < BIG_MIN * 60:
-            return {"ok": False, "short": f"nur {mins} min",
-                    "text": f"Kraft groß braucht mindestens {BIG_MIN} min, es waren {mins}."}
-        return {"ok": True, "short": "erledigt", "text": f"Kraft erledigt, {mins} min."}
+        if _size(title) == "big" and act["dur"] < BIG_MIN * 60:
+            return {"ok": False, "short": tr("only {mins} min", mins=mins),
+                    "text": tr("Big strength needs at least {BIG_MIN} min, it was {mins}.", BIG_MIN=BIG_MIN, mins=mins)}
+        return {"ok": True, "short": tr("done"), "text": tr("Strength done, {mins} min.", mins=mins)}
     if kind in ("quality", "opener"):
         if hard_min >= 8:
-            return {"ok": True, "short": "Reiz gesetzt",
-                    "text": f"Harte Einheit geplant, {hard_min} min in Zone 4–5 geschafft."}
-        return {"ok": False, "short": "kaum Intensität",
-                "text": f"{title} geplant, aber nur {hard_min} min in Zone 4–5."}
+            return {"ok": True, "short": tr("on target"),
+                    "text": tr("Hard session planned, {hard_min} min in zone 4–5 done.", hard_min=hard_min)}
+        return {"ok": False, "short": tr("low intensity"),
+                "text": tr("{title} was planned, but only {hard_min} min in zone 4–5.", title=title, hard_min=hard_min)}
     if kind == "long":
         if long_km and act["km"] < 0.85 * long_km:
             return {"ok": False, "short": f"{act['km']:g}/{long_km:g} km",
-                    "text": f"Longrun kürzer als geplant ({act['km']:g} von {long_km:g} km)."}
+                    "text": tr("Long run shorter than planned ({a:g} of {long_km:g} km).", a=act['km'], long_km=long_km)}
         return {"ok": True, "short": f"{act['km']:g} km",
-                "text": f"Longrun erledigt ({act['km']:g} km{f' von {long_km:g}' if long_km else ''})."}
+                "text": tr("Long run done ({a:g} km{b}).", a=act['km'], b=tr(" of {long_km:g}", long_km=long_km) if long_km else '')}
     if kind in ("easy", "recovery", "endurance"):
         share = act["z45"] / act["dur"] if act["dur"] else 0
         if share > 0.10:
-            return {"ok": False, "short": "zu hart",
-                    "text": f"Als lockere Einheit geplant, aber {hard_min} min in Zone 4–5."}
-        return {"ok": True, "short": "schön locker", "text": "Locker geblieben, wie geplant."}
+            return {"ok": False, "short": tr("too hard"),
+                    "text": tr("Planned as an easy session, but {hard_min} min in zone 4–5.", hard_min=hard_min)}
+        return {"ok": True, "short": tr("nice and easy"), "text": tr("Stayed easy, as planned.")}
     return None
 
 
@@ -1384,30 +1335,6 @@ def _fill_from_week(days: list[dict[str, Any]], sports: list[str]) -> dict[str, 
     return _fill_bars(sports, planned)
 
 
-def event_week_fill(event_id: int) -> dict[str, Any]:
-    """Fill bars for an event's current week (plan view) — from the plan table's
-    own sessions, so the bar matches the plan exactly."""
-    ov = plan_overview(event_id)
-    if ov.get("error"):
-        return {"active": False}
-    today = dt.date.today()
-    cur = None
-    for w in ov.get("weeks", []):
-        start = dt.date.fromisoformat(w["date"])
-        if start <= today <= start + dt.timedelta(days=6):
-            cur = w
-            break
-    if not cur:
-        return {"active": False}
-    sports = ["run"] if ov["event"]["sport"] == "run" else ["run", "bike"]
-    planned: dict[str, float] = {}
-    for s in cur.get("sessions_list", []):
-        if s.get("kind") == "rest":
-            continue
-        planned[s.get("sport")] = planned.get(s.get("sport"), 0.0) + _dist_mid_km(s.get("dist", ""))
-    return _fill_bars(sports, planned) or {"active": False}
-
-
 def build() -> dict[str, Any]:
     goal = _goal()
     today = dt.date.today()
@@ -1447,7 +1374,7 @@ def build() -> dict[str, Any]:
     if o:
         kind, sport, title, intensity = o["kind"], o["sport"], o["title"], o["intensity"]
     if today_edited:
-        note = "Heute von dir angepasst."
+        note = tr("You changed today.")
     if o:
         today_detail = _scale_detail(_prescription(sport, kind, title, ctx),
                                      overrides[today.isoformat()].get("scale") or 1.0)
@@ -1507,7 +1434,7 @@ def build() -> dict[str, Any]:
             roles.setdefault(adj[i][1], []).append("q2" if any(roles.values()) else "q1")
 
         def _role(wd: int, sp: str) -> str:
-            """q1 or q2. A session moved by "neu verteilen" keeps the role of the one it
+            """q1 or q2. A session moved by a reshuffle keeps the role of the one it
             replaces, so skipped days do not count as already used in that case."""
             auto = (overrides.get((week_monday + dt.timedelta(days=wd)).isoformat()) or {}).get("auto")
             n = 0
@@ -1570,11 +1497,11 @@ def build() -> dict[str, Any]:
                 sp, k = r["primary_sport"], r["kind"]
                 extra = f" +{r['count'] - 1}" if r["count"] > 1 else ""
                 size = _size_done(r["by_sport"][sp]["dur"]) if sp == "strength" else None
-                tt = "Erledigt: " + SPORT_DE.get(sp, sp) + (f" {size}" if size else "") + extra
-                inten = "hart" if r["kind"] == "quality" else "mittel" if r["kind"] == "long" else "leicht"
-                names = r["primary_name"] or "absolviert"
+                tt = tr("Done: {a}", a=STRENGTH[size][2] if size else SPORT_NAME.get(sp, sp)) + extra
+                inten = "hard" if r["kind"] == "quality" else "moderate" if r["kind"] == "long" else "easy"
+                names = r["primary_name"] or tr("completed")
                 if r["count"] > 1:
-                    names += f" (+ {', '.join(r['others'])})"
+                    names += " (+ " + join(", ", r["others"]) + ")"
                 detail = {"dur": _fmt_dur(r["total_dur"]),
                           "dist": f"{r['total_km']} km" if r["total_km"] else "", "text": names}
                 # Soll-Ist: what was planned for this day vs. what the watch recorded
@@ -1610,21 +1537,21 @@ def build() -> dict[str, Any]:
                             moved_used.add(nb)
                             moved_to[nb.isoformat()] = (DAY_NAMES[d.weekday()], planned)
                             k, moved, inten = "moved", True, ""
-                            detail = {"dur": "verschoben", "dist": "",
-                                      "text": f"Am {DAY_NAMES[nb.weekday()]} erledigt. Geplant war hier: {planned}."}
+                            detail = {"dur": tr("moved"), "dist": "",
+                                      "text": tr("Done on {a}. The plan here was: {planned}.", a=DAY_NAMES[nb.weekday()], planned=planned)}
                         else:
                             skipped = True
-                            inten = "leicht"
-                            detail = {"dur": "pausiert", "dist": "",
-                                      "text": f"Kein Training aufgezeichnet, zählt als Ruhetag. Geplant war: {planned}."}
+                            inten = "easy"
+                            detail = {"dur": tr("skipped"), "dist": "",
+                                      "text": tr("No training recorded, counts as a rest day. The plan was: {planned}.", planned=planned)}
                         tt = planned
                     else:
-                        detail = {"dur": "Ruhetag", "dist": "", "text": "Erholung / Mobility"}
+                        detail = {"dur": tr("Rest day"), "dist": "", "text": tr("Recovery / mobility")}
                 elif wo := _workout(d.weekday(), k, sp):
                     tt = wo["_title"]
                     detail = {"dur": wo["dur"], "dist": wo["dist"], "text": wo["text"]}
                 elif k == "rest":
-                    detail = {"dur": "Ruhetag", "dist": "", "text": "Erholung / Mobility"}
+                    detail = {"dur": tr("Rest day"), "dist": "", "text": tr("Recovery / mobility")}
                 else:
                     if k == "quality" and phase:
                         tt = _key_title(sp, phase, tt)
@@ -1635,25 +1562,25 @@ def build() -> dict[str, Any]:
             # session instead. Applies whatever the source (template or override).
             if k == "rest" and not past and not done and rest_used >= budget:
                 k, sp = "easy", goal_sport
-                tt = "Lockerer Dauerlauf" if sp == "run" else "Rad – Grundlage (GA1)"
-                inten = "leicht"
+                tt = tr("Easy run") if sp == "run" else tr("Bike – endurance (zone 2)")
+                inten = "easy"
                 detail = _scale_detail(_prescription(sp, k, tt, wctx), scale)
                 # keep the pace text in front: the watch export reads its targets from it
-                detail["text"] += (" Hier stand ein Ruhetag. Den hattest du diese Woche schon, "
-                                   "deshalb eine lockere Einheit. Brauchst du die Pause, nimm sie.")
+                detail["text"] += (tr(" This was a rest day. You already had one this week, so here is an easy session instead. If "
+                                      "you need the break, take it."))
             second = None
             if sec_done:
                 dur2 = day_sum[iso]["by_sport"][sec_done]
                 if sec and sec[1] == sec_done:
                     k2, sp2, t2, i2 = sec
                 else:
-                    k2, sp2, t2, i2 = "strength", "strength", "Kraft klein", "leicht"
-                if sp2 == "strength" and _size_done(dur2["dur"]) == "groß":
-                    t2 = "Kraft groß"
+                    k2, sp2, t2, i2 = "strength", "strength", tr("Strength (small)"), "easy"
+                if sp2 == "strength" and _size_done(dur2["dur"]) == "big":
+                    t2 = tr("Strength (big)")
                 second = {"sport": sp2, "kind": k2, "title": t2, "intensity": i2, "done": True, "skipped": False,
                           "check": _soll_ist(k2, sp2, t2, day_sum[iso], None),
                           "detail": {"dur": _fmt_dur(dur2["dur"]), "dist": f"{dur2['km']} km" if dur2["km"] else "", "text": ""}}
-            elif sec and not (past and _size(sec[2]) == "klein"):   # a missed small one is no topic
+            elif sec and not (past and _size(sec[2]) == "small"):   # a missed small one is no topic
                 k2, sp2, t2, i2 = sec
                 second = {"sport": sp2, "kind": k2, "title": t2, "intensity": i2, "done": False, "skipped": past,
                           "check": None, "detail": _scale_detail(_prescription(sp2, k2, t2, wctx), scale)}
@@ -1668,7 +1595,7 @@ def build() -> dict[str, Any]:
         for x in days:   # tell the done day which planned session it covered
             if x["date"] in moved_to:
                 frm, title_ = moved_to[x["date"]]
-                x["detail"] = {**x["detail"], "text": f"{x['detail'].get('text', '')}. Statt {frm}: {title_}."}
+                x["detail"] = {**x["detail"], "text": tr("{a}. Instead of {frm}: {title_}.", a=x['detail'].get('text', ''), frm=frm, title_=title_)}
                 x["moved_from"] = frm
                 x["check"] = None   # judged against another day's plan — don't mis-grade
         return days
@@ -1681,15 +1608,15 @@ def build() -> dict[str, Any]:
         today_s.update({k2: tw[k2] for k2 in ("sport", "kind", "title", "intensity", "detail", "done", "check", "second")})
         if tw["done"]:
             today_s["edited"] = False
-            today_s["note"] = None if tw["second"] and not tw["second"]["done"] else "Für heute erledigt."
+            today_s["note"] = None if tw["second"] and not tw["second"]["done"] else tr("Done for today.")
         elif y_hard and tw["kind"] in ("quality", "long") and not today_edited:
             # hint only: swapping the session is the athlete's call
-            today_s["note"] = "Gestern war hart oder lang. Mit schweren Beinen heute lieber locker."
+            today_s["note"] = tr("Yesterday was hard or long. If your legs are heavy, take it easy today.")
     warnings = _week_warnings(week, template, goal) + _feasibility(goal, cfg)
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal))
     return {"goal": goal, "today": today_s, "week": week, "next_week": next_week,
-            "fill": fill, "warnings": warnings, "missed": " ".join(filter(None, (
+            "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
                 _missed_hint(week, template, overrides), _big_strength_hint(week) if n_strength else None))) or None,
             "has_event": not goal.get("is_default"),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
@@ -1713,38 +1640,35 @@ def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
         gels.append({"min": round(t / 60), "km": round(t / pace, 1)})
         t += 30 * 60
     race = dt.date.fromisoformat(goal["date"])
-    day = lambda n: (race - dt.timedelta(days=n)).strftime("%d.%m.")
-    wd = lambda n: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][(race - dt.timedelta(days=n)).weekday()]
+    day = lambda n: short_day(race - dt.timedelta(days=n))
+    wd = lambda n: DAY_NAMES[(race - dt.timedelta(days=n)).weekday()]
     long_race = km >= 30
     return {
         "goal": hms(gt), "pace": f(pace) + " /km", "half": hms(round(pace * half)),
         "splits": splits,
-        "pacing": (f"Gleichmäßig {f(pace)}/km. Die ersten 2–3 km bewusst 5 s/km langsamer (Gedränge, Puls), "
-                   f"Halbmarathon-Durchgang ~{hms(round(pace * half))}. Bis km 30 darf es sich "
-                   "zu leicht anfühlen." if long_race else
-                   f"Gleichmäßig {f(pace)}/km, erste 2 km kontrolliert, ab der Hälfte steigern, wenn es geht."),
+        "pacing": (tr("Even {a}/km. Run the first 2–3 km 5 s/km slower on purpose (crowds, pulse), half marathon "
+                      "mark at ~{b}. Up to km 30 it may feel too easy.", a=f(pace), b=hms(round(pace * half))) if long_race else
+                   tr("Even {a}/km, first 2 km under control, speed up from halfway if you can.", a=f(pace))),
         "gels": gels if long_race else [],
-        "fueling": ("Ziel 60–90 g Kohlenhydrate pro Stunde: ein Gel (~25–30 g) zu den Zeitpunkten unten, "
-                    "dazu an jeder Station ein paar Schluck Wasser. Nur Gels nehmen, die du im Training getestet hast."
-                    if long_race else "Bei dieser Distanz reicht ein Gel ~15 min vor dem Start; unterwegs Wasser nach Durst."),
-        "loading": ([{"when": f"{wd(2)} {day(2)} + {wd(1)} {day(1)}",
-                      "what": "Carbo-Loading: 8–10 g Kohlenhydrate pro kg Körpergewicht (bei 70 kg ≈ 600–700 g): "
-                              "Reis, Nudeln, Brot, Saft. Wenig Ballaststoffe und Fett, normal trinken."}]
+        "fueling": (tr("Aim for 60–90 g of carbs per hour: one gel (~25–30 g) at the times below, plus a few sips "
+                       "of water at every station. Only use gels you have tested in training.")
+                    if long_race else tr("One gel ~15 min before the start is enough for this distance; on the way, drink water when "
+                                         "thirsty.")),
+        "loading": ([{"when": wd(2) + " " + day(2) + " + " + wd(1) + " " + day(1),
+                      "what": tr("Carb loading: 8–10 g of carbs per kg of body weight (at 70 kg ≈ 600–700 g): rice, pasta, "
+                                 "bread, juice. Little fibre and fat, drink as usual.")}]
                     if long_race else []) + [
-            {"when": f"Renntag {wd(0)} {day(0)}",
-             "what": "Frühstück 3 h vor dem Start: 2–3 g KH/kg (z. B. Weißbrot mit Honig, Banane). "
-                     "Gel + Schluck Wasser 15 min vor dem Start."},
+            {"when": tr("Race day {a} {b}", a=wd(0), b=day(0)),
+             "what": tr("Breakfast 3 h before the start: 2–3 g carbs/kg (e.g. white bread with honey, a banana). One "
+                        "gel and a sip of water 15 min before the start.")},
         ],
         "checklist": [
-            f"{wd(7)} {day(7)}: kurzer Lauf in Rennkleidung und Rennschuhen, dabei ein Gel testen.",
-            f"{wd(3)} {day(3)}: Startunterlagen, Anreise, Startblock/Wetter prüfen.",
-            f"{wd(1)} {day(1)}: 15–20 min locker mit 3–4 Steigerungen, Sachen bereitlegen, früh ins Bett.",
-            "Am Renntag nur Schuhe, Essen und Gels, die du aus dem Training kennst.",
+            tr("{a} {b}: short run in race kit and race shoes, test one gel.", a=wd(7), b=day(7)),
+            tr("{a} {b}: check race number, travel, start block and weather.", a=wd(3), b=day(3)),
+            tr("{a} {b}: 15–20 min easy with 3–4 strides, lay out your kit, early to bed.", a=wd(1), b=day(1)),
+            tr("On race day, only use shoes, food and gels you know from training."),
         ],
     }
-
-
-KIND_PRIORITY = {"rest": 0, "recovery": 1, "easy": 1, "endurance": 1, "long": 2, "quality": 3}
 
 
 def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, Any]) -> list[str]:
@@ -1757,15 +1681,12 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     planned_key = sum(1 for wd in range(7) if template[wd][0] in ("quality", "long"))
     now_key = sum(1 for d in week if d["kind"] in ("quality", "long"))
     if now_key < planned_key:
-        if goal.get("is_default"):
-            warns.append(f"Diese Woche stehen nur {now_key} statt {planned_key} harte oder lange Einheiten an. "
-                         "„Rest der Woche neu verteilen“ holt sie zurück.")
-        else:
-            warns.append(f"Diese Woche stehen nur {now_key} statt {planned_key} harte oder lange Einheiten an. "
-                         "„Rest der Woche neu verteilen“ holt sie zurück.")
+        warns.append(tr("Only {now_key} of {planned_key} hard or long sessions are left in this week. “Reshuffle "
+                        "rest of week” brings them back.", now_key=now_key, planned_key=planned_key))
     rest_days = sum(1 for d in week if d["kind"] == "rest")
     if not goal.get("is_default") and rest_days >= 4:
-        warns.append(f"{rest_days} Ruhetage in dieser Woche. So kurz vor einem Event ist das vermutlich zu wenig Training.")
+        warns.append(tr("{rest_days} rest days this week. That is probably too little training this close to an "
+                        "event.", rest_days=rest_days))
     return warns
 
 
@@ -1775,12 +1696,12 @@ def _big_strength_hint(week: list[dict[str, Any]]) -> str | None:
         for x in (d, d["second"]):
             if not x or x["sport"] != "strength" or x["kind"] == "rest" or x["skipped"]:
                 continue
-            if not x["done"] and not d["past"] and _size(x["title"]) == "groß":
+            if not x["done"] and not d["past"] and _size(x["title"]) == "big":
                 return None
-    if any(_size_done(_done_strength_s(d["date"])) == "groß" for d in week):
+    if any(_size_done(_done_strength_s(d["date"])) == "big" for d in week):
         return None
-    return (f"Kraft groß (mindestens {BIG_MIN} min) fehlt diese Woche noch. Beim Neuverteilen sucht die App "
-            "einen Tag dafür, oder du trägst sie selbst als zweite Einheit ein.")
+    return (tr("Big strength (at least {BIG_MIN} min) is still missing this week. When you reshuffle, the "
+               "app looks for a day, or you add it yourself as a second session.", BIG_MIN=BIG_MIN))
 
 
 def _done_strength_s(date: str) -> float:
@@ -1804,8 +1725,9 @@ def _missed_hint(week: list[dict[str, Any]], template: dict, overrides: dict[str
     if any(o.get("auto") and day > missed[-1]["date"] for day, o in overrides.items()
            if week[0]["date"] <= day <= week[-1]["date"]):
         return None
-    names = " und ".join(f"„{d['title'].replace('Rad – ', '')}“ ({d['day']})" for d in missed)
-    return f"Ausgefallen: {names}. Beim Neuverteilen sucht die App dafür einen anderen Tag, wenn noch einer passt."
+    bare = lambda title: apply(lambda s: re.sub(r"^\w+ – ", "", s), title)      # without "Bike – "
+    names = join(tr(" and "), [tr("“{title}” ({day})", title=bare(d["title"]), day=d["day"]) for d in missed])
+    return tr("Missed: {names}. When you reshuffle, the app looks for another day if one still fits.", names=names)
 
 
 def _feasibility(goal: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
@@ -1859,48 +1781,52 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
         gain = (pred - gt) / pred                    # fraction faster than potential
         feasible = min(0.10, 0.006 * weeks)          # ~0.6 %/week improvable, capped 10 %
         if gain <= 0:
-            reasons.append(f"Fitness: Dein Ziel {hms(gt)} ist langsamer als das, was deine bisherigen Bestwerte hergeben (~{hms(pred)}).")
+            reasons.append(tr("Fitness: your goal {a} is slower than your best efforts so far suggest (~{b}).", a=hms(gt), b=hms(pred)))
         elif gain <= feasible * 0.6:
-            reasons.append(f"Fitness: {hms(gt)} ist ~{gain * 100:.0f}% schneller als das, was deine bisherigen Bestwerte hergeben ({hms(pred)}). In {weeks:.0f} Wochen ist das realistisch.")
+            reasons.append(tr("Fitness: {a} is ~{b:.0f}% faster than your best efforts so far suggest ({c}). In "
+                              "{weeks:.0f} weeks that is realistic.", a=hms(gt), b=gain * 100, c=hms(pred), weeks=weeks))
         elif gain <= feasible:
             level = "tight"
-            reasons.append(f"Fitness: {hms(gt)} ist ~{gain * 100:.0f}% schneller als das, was deine bisherigen Bestwerte hergeben ({hms(pred)}). Ambitioniert, mit regelmäßigem Training machbar.")
+            reasons.append(tr("Fitness: {a} is ~{b:.0f}% faster than your best efforts so far suggest ({c}). Ambitious, "
+                              "but doable with regular training.", a=hms(gt), b=gain * 100, c=hms(pred)))
         elif gain <= feasible * 1.4:
             level = "tight"
-            reasons.append(f"Fitness: Sehr ambitioniert. Du müsstest in {weeks:.0f} Wochen {gain * 100:.0f}% schneller werden als deine bisherigen Bestwerte ({hms(pred)}).")
+            reasons.append(tr("Fitness: very ambitious. In {weeks:.0f} weeks you would have to get {a:.0f}% faster than "
+                              "your best efforts so far ({b}).", weeks=weeks, a=gain * 100, b=hms(pred)))
         else:
             level = "risk"
-            reasons.append(f"Fitness: In {weeks:.0f} Wochen kaum machbar, {hms(gt)} ist {gain * 100:.0f}% schneller als dein heutiger Stand. Realistischer wäre ~{hms(round(pred * (1 - feasible)))}.")
+            reasons.append(tr("Fitness: hardly possible in {weeks:.0f} weeks, {a} is {b:.0f}% faster than where you are "
+                              "today. More realistic would be ~{c}.", weeks=weeks, a=hms(gt), b=gain * 100, c=hms(round(pred * (1 - feasible)))))
     elif pred and race >= 5:
         if is_tri:
-            reasons.append(f"Ohne Zielzeit: nach deinen Daten kommst du in ~{hms(pred)} ins Ziel (flaches Rad, Wechsel je 5 min).")
+            reasons.append(tr("Without a goal time: based on your data you would finish in ~{a} (flat bike course, 5 min "
+                              "per transition).", a=hms(pred)))
         else:
-            reasons.append(f"Ohne Zielzeit: nach deinen Daten kannst du heute ~{hms(pred)} laufen ({analytics._fmt_pace(pred / race)}/km).")
+            reasons.append(tr("Without a goal time: based on your data you could run ~{a} today ({b}/km).", a=hms(pred), b=analytics._fmt_pace(pred / race)))
 
     # ---- 1a) engine check: does Garmin's VO2max carry the goal pace? ----
     vo2 = None if is_tri else analytics._latest_vo2()
     if vo2 and race >= 5:
-        de = lambda x: f"{x:.1f}".replace(".", ",").replace(",0", "")
         engine = round(analytics.vdot_race_time(vo2, race))
         pv = analytics.performance_vdot(analytics.best_efforts())
-        gap = (f" Deine Bestzeiten entsprechen einem Wert von {de(pv)}. Da ist also noch Luft bei "
-               "Laufökonomie und Tempohärte." if pv and pv < vo2 - 1.5 else "")
+        gap = (tr(" Your best times match a value of {a}, so there is still room in running economy and speed "
+                  "endurance.", a=num(pv)) if pv and pv < vo2 - 1.5 else "")
         if gt:
             need = analytics.vdot_for_time(gt, race)
             if need <= vo2 - 2:
-                reasons.append(f"Motor: {hms(gt)} braucht rechnerisch VO₂max ≈ {de(need)}, Garmin misst bei dir {de(vo2)}. "
-                               f"Das reicht (Obergrenze ~{hms(engine)}). Was dir noch fehlt, sind Ausdauer und "
-                               f"Umfang.{gap}")
+                reasons.append(tr("Engine: on paper {a} needs a VO₂max of ≈ {b}, Garmin puts you at {c}. That is enough (upper "
+                                  "limit ~{d}). What you still need is endurance and volume.{gap}", a=hms(gt), b=num(need), c=num(vo2), d=hms(engine), gap=gap))
             elif need <= vo2:
                 level = "tight" if level == "ok" else level
-                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)}, du hast {de(vo2)}. Das ist kaum Reserve, "
-                               f"die Ausdauer müsste nahezu perfekt sein.{gap}")
+                reasons.append(tr("Engine: {a} needs a VO₂max of ≈ {b}, you have {c}. That leaves hardly any reserve, your "
+                                  "endurance would have to be nearly perfect.{gap}", a=hms(gt), b=num(need), c=num(vo2), gap=gap))
             else:
                 level = "risk"
-                reasons.append(f"Motor: {hms(gt)} braucht VO₂max ≈ {de(need)}, du hast {de(vo2)}. "
-                               f"Selbst mit perfekter Ausdauer liegt die Obergrenze bei ~{hms(engine)}.")
+                reasons.append(tr("Engine: {a} needs a VO₂max of ≈ {b}, you have {c}. Even with perfect endurance the upper "
+                                  "limit is ~{d}.", a=hms(gt), b=num(need), c=num(vo2), d=hms(engine)))
         else:
-            reasons.append(f"Motor: Deine VO₂max {de(vo2)} trägt rechnerisch bis ~{hms(engine)} (Obergrenze bei perfekter Ausdauer).{gap}")
+            reasons.append(tr("Engine: on paper your VO₂max of {a} is good for ~{b} (upper limit with perfect "
+                              "endurance).{gap}", a=num(vo2), b=hms(engine), gap=gap))
 
     # ---- 1b) projected race-day time: current fitness + the configured block ----
     # goes BEYOND today's number two ways: it credits the ENDURANCE the plan will
@@ -1923,41 +1849,40 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
         if vo2:                                      # can't race faster than the engine allows
             projected = max(projected, round(analytics.vdot_race_time(vo2, race)))
         rr = f"{runs}→{runs_late}" if runs_late > runs else f"{runs}"
-        block = (f"{weeks:.0f} Wochen à {rr} Lauf-/{bikes} Rad-Einheiten"
-                 if is_tri else f"{weeks:.0f} Wochen à {rr} Läufen" + (f", {hours} h" if hours else ""))
-        endur = " (inkl. aufgebauter Longrun-Ausdauer)" if pred_trained < pred - 30 else ""
-        reasons.append(f"Trainingsziel: Mit dem geplanten Block ({block}) wären am Renntag im besten Fall "
-                       f"~{hms(projected)} drin{endur}. Nach deinen bisherigen Bestwerten sind es ~{hms(pred)}.")
+        block = (tr("{weeks:.0f} weeks with {rr} run / {bikes} bike sessions", weeks=weeks, rr=rr, bikes=bikes)
+                 if is_tri else tr("{weeks:.0f} weeks with {rr} runs", weeks=weeks, rr=rr) + (f", {hours} h" if hours else ""))
+        endur = tr(" (including the endurance from the long runs)") if pred_trained < pred - 30 else ""
+        reasons.append(tr("Training goal: with the planned block ({block}), ~{a} would be possible on race day at "
+                          "best{endur}. Your best efforts so far point to ~{b}.", block=block, a=hms(projected), endur=endur, b=hms(pred)))
 
     # ---- 2) training adequacy for the goal ----
     need_runs = 4 if race >= 30 else 3 if race >= 18 else 2
     ramp_to = int(cfg.get("run_ramp_to") or 0)
     if not is_tri and runs < need_runs:
         if ramp_to >= need_runs:
-            reasons.append(f"Läufe: jetzt {runs}/Woche, eine Steigerung auf {ramp_to} ist eingeplant. "
-                           "Damit reicht es fürs Ziel.")
+            reasons.append(tr("Runs: {runs}/week now, an increase to {ramp_to} is planned. That is enough for the goal.", runs=runs, ramp_to=ramp_to))
         else:
             level = "tight" if level == "ok" else level
-            actions.append(f"{runs} Läufe pro Woche sind für {RACE_NAME.get(race, f"{race:g} km")} wenig. {need_runs} oder mehr wären besser, "
-                           f"zum Beispiel als Steigerung ab der Build-Phase.")
+            actions.append(tr("{runs} runs per week are not much for {a}. {need_runs} or more would be better, for example "
+                              "by adding one from the build phase on.", runs=runs, a=RACE_NAME.get(race, f"{race:g} km"), need_runs=need_runs))
     min_hours = 7 if race >= 30 else 5 if race >= 18 else 4
     ambitious = bool(gt and pred and (pred - gt) / pred > (min(0.10, 0.006 * weeks) * 0.6))
     if ambitious and hours < min_hours:
         level = "tight" if level == "ok" else level
-        actions.append(f"{hours} h pro Woche sind für diese Zielzeit knapp. Besser wären {min_hours}–{min_hours + 3} h.")
+        actions.append(tr("{hours} h per week are tight for this goal time. {min_hours}–{a} h would be better.", hours=hours, min_hours=min_hours, a=min_hours + 3))
     if is_tri and (runs < 2 or bikes < 2):
-        actions.append("Für einen Triathlon sind mind. 2 Lauf- und 2 Radeinheiten sinnvoll (plus 1 Brick).")
+        actions.append(tr("For a triathlon, at least 2 run and 2 bike sessions make sense (plus 1 brick)."))
     # capacity: only endurance/quality sessions need their own day. Kraft/Core
     # (strength) can piggyback on an easy day or be dropped — don't count it,
-    # sonst entsteht eine falsche „X auf Y Trainingstage“-Meldung.
+    # otherwise it would claim "X sessions on Y training days" for no reason.
     endurance = sum(v for k, v in sessions.items() if k != "strength")
     rest_days = max(1, int(cfg.get("rest_days", 1)))
     train_days = 7 - rest_days
     if endurance > train_days:
-        actions.append(f"{endurance} Ausdauereinheiten auf {train_days} Trainingstage. Das geht nur mit "
-                       "zwei Einheiten an einem Tag oder weniger Pausentagen.")
+        actions.append(tr("{endurance} endurance sessions on {train_days} training days. That only works with two "
+                          "sessions on one day or fewer rest days.", endurance=endurance, train_days=train_days))
 
     if not reasons and not actions:
-        reasons.append("Der Plan passt zu deinem aktuellen Stand.")
-    verdict = {"ok": "Realistisch", "tight": "Ambitioniert", "risk": "Unrealistisch"}[level]
+        reasons.append(tr("The plan fits your current level."))
+    verdict = {"ok": tr("Realistic"), "tight": tr("Ambitious"), "risk": tr("Unrealistic")}[level]
     return {"level": level, "verdict": verdict, "reasons": reasons, "actions": actions}

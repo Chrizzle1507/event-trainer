@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -16,8 +16,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=49" />
-  <link rel="stylesheet" href="/static/style.css?v=49" />
+  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=50" />
+  <link rel="stylesheet" href="/static/style.css?v=50" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -46,32 +46,32 @@
 </defs></svg>
 
 <header class="top">
-  <a class="brand" href="/" aria-label="Event TRAINer, Startseite">
-    <img class="daylight" src="/static/loco.svg?v=49" alt="" width="822" height="480" />
-    <img class="night" src="/static/loco-dark.svg?v=49" alt="" width="822" height="480" />
+  <a class="brand" href="/" aria-label="Event TRAINer, home">
+    <img class="daylight" src="/static/loco.svg?v=50" alt="" width="822" height="480" />
+    <img class="night" src="/static/loco-dark.svg?v=50" alt="" width="822" height="480" />
     <span>Event <b>TRAIN</b>er</span>
   </a>
-  <nav class="tabs" aria-label="Bereiche">
-    <button data-tab="dashboard" class="active"><svg class="ic"><use href="#i-today"/></svg>Heute</button>
+  <nav class="tabs" aria-label="Sections">
+    <button data-tab="dashboard" class="active"><svg class="ic"><use href="#i-today"/></svg>Today</button>
     <button data-tab="events"><svg class="ic"><use href="#i-plan"/></svg>Plan</button>
-    <button data-tab="analyse"><svg class="ic"><use href="#i-chart"/></svg>Analyse</button>
-    <button data-tab="karte"><svg class="ic"><use href="#i-map"/></svg>Karte</button>
+    <button data-tab="analyse"><svg class="ic"><use href="#i-chart"/></svg>Analysis</button>
+    <button data-tab="karte"><svg class="ic"><use href="#i-map"/></svg>Map</button>
   </nav>
   <div class="top-tools">
-    <button id="syncNewBtn" class="quiet" title="Neue Aktivitäten von Garmin holen"><svg class="ic"><use href="#i-sync"/></svg><span id="syncLabel">Sync</span></button>
-    <button id="themeBtn" class="quiet icon-only" title="Dunkel" aria-label="Zu dunkler Ansicht wechseln"><svg class="ic daylight"><use href="#i-rest"/></svg><svg class="ic night"><use href="#i-sun"/></svg></button>
-    <button data-tab="setup" class="quiet icon-only" title="Einstellungen" aria-label="Einstellungen"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <button id="syncNewBtn" class="quiet" title="Get new activities from Garmin"><svg class="ic"><use href="#i-sync"/></svg><span id="syncLabel">Sync</span></button>
+    <button id="themeBtn" class="quiet icon-only" title="Dark" aria-label="Switch to dark mode"><svg class="ic daylight"><use href="#i-rest"/></svg><svg class="ic night"><use href="#i-sun"/></svg></button>
+    <button data-tab="setup" class="quiet icon-only" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-gear"/></svg></button>
   </div>
 </header>
 
 <main>
-  <!-- HEUTE -->
+  <!-- TODAY -->
   <section id="dashboard" class="tab active loading">
     <div id="noData" class="empty hidden">
-      Noch keine Trainingsdaten. Verbinde zuerst dein Garmin-Konto in den Einstellungen.
+      No training data yet. Connect your Garmin account in the settings first.
     </div>
     <div class="today" data-sc-act="flow">
-      <div class="today-photo"><img src="/static/foto-start.jpg?v=49" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
+      <div class="today-photo"><img src="/static/foto-start.jpg?v=50" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
       <div id="todayBox" class="today-body"></div>
     </div>
     <div id="hintBox"></div>
@@ -80,33 +80,33 @@
     <div id="gauges" class="gauges"></div>
 
     <div class="sec-head">
-      <h2>Rückblick</h2>
-      <select id="dashPeriod" aria-label="Zeitraum">
-        <option value="4">4 Wochen</option>
-        <option value="12" selected>12 Wochen</option>
-        <option value="26">26 Wochen</option>
-        <option value="52">52 Wochen</option>
-        <option value="104">2 Jahre</option>
+      <h2>Looking back</h2>
+      <select id="dashPeriod" aria-label="Period">
+        <option value="4">4 weeks</option>
+        <option value="12" selected>12 weeks</option>
+        <option value="26">26 weeks</option>
+        <option value="52">52 weeks</option>
+        <option value="104">2 years</option>
       </select>
     </div>
     <div class="stats" id="statCards"></div>
     <div class="panel">
       <div class="panel-head">
-        <h3>Letzte Aktivitäten</h3>
+        <h3>Latest activities</h3>
         <div class="seg" id="actSport">
-          <button data-s="all" class="active">Alle</button>
-          <button data-s="run">Laufen</button>
-          <button data-s="bike">Rad</button>
-          <button data-s="strength">Kraft</button>
+          <button data-s="all" class="active">All</button>
+          <button data-s="run">Running</button>
+          <button data-s="bike">Cycling</button>
+          <button data-s="strength">Strength</button>
         </div>
       </div>
       <table id="actTable"><thead><tr>
-        <th class="sortable" data-key="date"><button>Datum</button></th>
-        <th class="sortable" data-key="name"><button>Einheit</button></th>
+        <th class="sortable" data-key="date"><button>Date</button></th>
+        <th class="sortable" data-key="name"><button>Session</button></th>
         <th class="sortable num" data-key="dist"><button>km</button></th>
-        <th class="sortable num" data-key="dur"><button>Zeit</button></th>
-        <th class="sortable num wide" data-key="pace"><button id="actPace">Tempo / Watt</button></th>
-        <th class="sortable num wide" data-key="hr"><button>Ø Puls</button></th>
+        <th class="sortable num" data-key="dur"><button>Time</button></th>
+        <th class="sortable num wide" data-key="pace"><button id="actPace">Pace / watts</button></th>
+        <th class="sortable num wide" data-key="hr"><button>Avg pulse</button></th>
       </tr></thead><tbody></tbody></table>
       <button class="ghost sm hidden" id="actMore"></button>
     </div>
@@ -117,52 +117,52 @@
     <div id="planView"></div>
     <div class="sec-head"><h2>Events</h2></div>
     <div id="eventList" class="event-list"></div>
-    <details class="fold" id="newEvent"><summary>Neues Event anlegen</summary>
+    <details class="fold" id="newEvent"><summary>Add an event</summary>
       <form id="eventForm" class="form">
         <div class="form-grid">
-          <label>Name<input name="name" required placeholder="z. B. Berlin Halbmarathon" /></label>
-          <label>Datum<input name="date" type="date" required /></label>
-          <label>Sportart<select name="sport" id="eventSport">
-            <option value="run">Laufen</option><option value="bike">Rad</option><option value="tri">Triathlon</option>
+          <label>Name<input name="name" required placeholder="e.g. Berlin Half Marathon" /></label>
+          <label>Date<input name="date" type="date" required /></label>
+          <label>Sport<select name="sport" id="eventSport">
+            <option value="run">Running</option><option value="bike">Cycling</option><option value="tri">Triathlon</option>
           </select></label>
-          <label id="runPresetWrap">Distanz<select id="runPreset">
+          <label id="runPresetWrap">Distance<select id="runPreset">
             <option value="5">5 km</option>
             <option value="10" selected>10 km</option>
-            <option value="21.0975">Halbmarathon</option>
+            <option value="21.0975">Half marathon</option>
             <option value="42.195">Marathon</option>
-            <option value="custom">Andere …</option>
+            <option value="custom">Other …</option>
           </select></label>
-          <label id="triPresetWrap" class="hidden">Distanz<select id="triPreset">
-            <option value="5">Sprint (0,75 / 20 / 5 km)</option>
-            <option value="10" selected>Olympisch (1,5 / 40 / 10 km)</option>
-            <option value="21.0975">Mitteldistanz (1,9 / 90 / 21,1 km)</option>
-            <option value="42.195">Langdistanz (3,8 / 180 / 42,2 km)</option>
+          <label id="triPresetWrap" class="hidden">Distance<select id="triPreset">
+            <option value="5">Sprint (0.75 / 20 / 5 km)</option>
+            <option value="10" selected>Olympic (1.5 / 40 / 10 km)</option>
+            <option value="21.0975">Middle distance (1.9 / 90 / 21.1 km)</option>
+            <option value="42.195">Long distance (3.8 / 180 / 42.2 km)</option>
           </select></label>
-          <label id="distWrap" class="hidden">Distanz in km<input name="target_distance_km" type="number" step="any" placeholder="21.1" /></label>
-          <label>Zielzeit (optional)<input name="goal_time" placeholder="1:45:00" /></label>
+          <label id="distWrap" class="hidden">Distance in km<input name="target_distance_km" type="number" step="any" placeholder="21.1" /></label>
+          <label>Goal time (optional)<input name="goal_time" placeholder="1:45:00" /></label>
         </div>
-        <h3>Trainingswoche für dieses Event</h3>
+        <h3>Training week for this event</h3>
         <div id="eventCfgEditor" class="cfg-grid"></div>
-        <button type="submit">Event anlegen</button>
+        <button type="submit">Create event</button>
       </form>
     </details>
-    <details class="fold"><summary>Woche ohne Event</summary>
-      <p class="muted">Gilt, solange kein Event ansteht.</p>
+    <details class="fold"><summary>Week without an event</summary>
+      <p class="muted">Used while no event is coming up.</p>
       <div id="weekCfgEditor" class="cfg-grid"></div>
-      <button id="saveWeekCfg">Speichern</button>
+      <button id="saveWeekCfg">Save</button>
       <span id="weekCfgMsg" class="msg inline"></span>
     </details>
   </section>
 
-  <!-- ANALYSE -->
+  <!-- ANALYSIS -->
   <section id="analyse" class="tab">
-    <h2 class="sr-only">Analyse</h2>
+    <h2 class="sr-only">Analysis</h2>
     <div class="seg big" id="anaView">
-      <button data-v="overview" class="active">Überblick</button>
-      <button data-v="run">Laufen</button>
-      <button data-v="bike">Rad</button>
-      <button data-v="load">Belastung</button>
-      <button data-v="race">Rennzeiten</button>
+      <button data-v="overview" class="active">Overview</button>
+      <button data-v="run">Running</button>
+      <button data-v="bike">Cycling</button>
+      <button data-v="load">Load</button>
+      <button data-v="race">Race times</button>
     </div>
 
     <div class="ana" data-ana="overview">
@@ -175,7 +175,7 @@
       <div class="panel">
         <div class="panel-head"><h3>VO₂max</h3>
           <div class="seg" id="vo2Range">
-            <button data-m="6">6 Monate</button><button data-m="12" class="active">1 Jahr</button><button data-m="0">Alles</button>
+            <button data-m="6">6 months</button><button data-m="12" class="active">1 year</button><button data-m="0">Everything</button>
           </div></div>
         <div id="vo2Stats" class="vo2-stats"></div>
         <div class="chart-box tall"><canvas id="vo2Chart"></canvas></div>
@@ -186,15 +186,15 @@
         <div class="chart-box tall"><canvas id="roadChart"></canvas></div>
       </div>
       <div class="panel">
-        <h3 id="paceTitle">Tempo bei gleichem Puls</h3>
+        <h3 id="paceTitle">Pace at the same pulse</h3>
         <div class="chart-box"><canvas id="effChart"></canvas></div>
         <div id="effNote"></div>
       </div>
-      <div class="panel"><h3>Longruns: Wie stabil bleibst du?</h3><div id="longBox"></div></div>
-      <div class="panel"><h3>Lockere Läufe im Vergleich zum Vorjahr</h3><div id="compareBox"></div></div>
+      <div class="panel"><h3>Long runs: how steady do you stay?</h3><div id="longBox"></div></div>
+      <div class="panel"><h3>Easy runs compared with last year</h3><div id="compareBox"></div></div>
       <div class="panel">
-        <div class="panel-head"><h3>Tempo bei Hitze</h3>
-          <button id="loadWeatherBtn" class="ghost sm">Temperaturen nachladen</button></div>
+        <div class="panel-head"><h3>Pace in the heat</h3>
+          <button id="loadWeatherBtn" class="ghost sm">Load temperatures</button></div>
         <div id="weatherMsg" class="muted"></div>
         <div id="heatBox"></div>
       </div>
@@ -203,18 +203,18 @@
     <div class="ana hidden" data-ana="bike">
       <div class="stats" id="bikeStats"></div>
       <div class="panel">
-        <h3>Beste Leistung nach Dauer</h3>
+        <h3>Best power by duration</h3>
         <div class="chart-box"><canvas id="curveChart"></canvas></div>
         <div id="curveBox"></div>
       </div>
       <div class="grid2">
-        <div class="panel"><h3>Leistung pro Woche (NP, Watt)</h3><div class="chart-box"><canvas id="bikePowerChart"></canvas></div></div>
+        <div class="panel"><h3>Power per week (NP, watts)</h3><div class="chart-box"><canvas id="bikePowerChart"></canvas></div></div>
         <div class="panel">
-          <div class="panel-head"><h3>Leistungszonen</h3></div>
+          <div class="panel-head"><h3>Power zones</h3></div>
           <div class="controls">
             <label class="inline-label">FTP <input id="ftpInput" type="number" /> W</label>
-            <button id="ftpSave" class="ghost sm">Speichern</button>
-            <button id="ftpReset" class="ghost sm">Wert von Garmin</button>
+            <button id="ftpSave" class="ghost sm">Save</button>
+            <button id="ftpReset" class="ghost sm">Garmin's value</button>
           </div>
           <div id="bikeZones"></div>
         </div>
@@ -228,129 +228,133 @@
         <div class="chart-box tall"><canvas id="formChart"></canvas></div>
         <div id="formLegend"></div>
       </div>
-      <div class="panel"><h3>Fitness und Ermüdung</h3><div class="chart-box"><canvas id="fitChart"></canvas></div></div>
+      <div class="panel"><h3>Fitness and fatigue</h3><div class="chart-box"><canvas id="fitChart"></canvas></div></div>
       <div class="panel">
         <div class="panel-head">
-          <h3>Wochenumfang</h3>
+          <h3>Weekly volume</h3>
           <div class="controls">
             <div class="seg" id="volSport">
-              <button data-s="all" class="active">Alle</button>
-              <button data-s="run">Laufen</button>
-              <button data-s="bike">Rad</button>
+              <button data-s="all" class="active">All</button>
+              <button data-s="run">Running</button>
+              <button data-s="bike">Cycling</button>
             </div>
             <div class="seg" id="metricToggle">
               <button data-metric="km" class="active">km</button>
-              <button data-metric="hours">Stunden</button>
+              <button data-metric="hours">Hours</button>
             </div>
-            <select id="horizon" aria-label="Zeitraum">
-              <option value="8">8 Wochen</option>
-              <option value="12" selected>12 Wochen</option>
-              <option value="26">26 Wochen</option>
-              <option value="52">52 Wochen</option>
-              <option value="104">2 Jahre</option>
+            <select id="horizon" aria-label="Period">
+              <option value="8">8 weeks</option>
+              <option value="12" selected>12 weeks</option>
+              <option value="26">26 weeks</option>
+              <option value="52">52 weeks</option>
+              <option value="104">2 years</option>
             </select>
           </div>
         </div>
         <div class="chart-box tall"><canvas id="volumeChart"></canvas></div>
-        <p class="muted">Balken antippen zeigt die Einheiten der Woche.</p>
+        <p class="muted">Tap a bar to see that week's sessions.</p>
         <div id="volumeDetail"></div>
       </div>
-      <div class="panel"><h3>Zeit in den Pulszonen</h3><div id="zoneBox"></div></div>
+      <div class="panel"><h3>Time in heart rate zones</h3><div id="zoneBox"></div></div>
     </div>
 
     <div class="ana hidden" data-ana="race">
-      <div class="panel"><h3>Geschätzte Rennzeiten</h3><div id="predBox"></div></div>
-      <div class="panel"><h3>Bestleistungen</h3><div id="bestsBox" class="rows"></div></div>
+      <div class="panel"><h3>Estimated race times</h3><div id="predBox"></div></div>
+      <div class="panel"><h3>Personal bests</h3><div id="bestsBox" class="rows"></div></div>
     </div>
   </section>
 
-  <!-- KARTE -->
+  <!-- MAP -->
   <section id="karte" class="tab">
-    <h2 class="sr-only">Karte</h2>
+    <h2 class="sr-only">Map</h2>
     <div class="panel-head">
       <div class="seg" id="mapSport">
-        <button data-s="all" class="active">Alle</button>
-        <button data-s="run">Laufen</button>
-        <button data-s="bike">Rad</button>
-        <button data-s="hike">Wandern</button>
+        <button data-s="all" class="active">All</button>
+        <button data-s="run">Running</button>
+        <button data-s="bike">Cycling</button>
+        <button data-s="hike">Hiking</button>
         <button data-s="multi">Multisport</button>
       </div>
       <div class="controls">
-        <select id="mapHorizon" aria-label="Zeitraum">
-          <option value="0">Alle Jahre</option>
-          <option value="12">12 Wochen</option>
-          <option value="26">26 Wochen</option>
-          <option value="52">52 Wochen</option>
+        <select id="mapHorizon" aria-label="Period">
+          <option value="0">All years</option>
+          <option value="12">12 weeks</option>
+          <option value="26">26 weeks</option>
+          <option value="52">52 weeks</option>
         </select>
-        <button id="loadRoutesBtn" class="ghost sm">Neue Strecken laden</button>
+        <button id="loadRoutesBtn" class="ghost sm">Load new routes</button>
       </div>
     </div>
     <div id="map"></div>
     <div id="mapMsg" class="muted"></div>
   </section>
 
-  <!-- EINSTELLUNGEN -->
+  <!-- SETTINGS -->
   <section id="setup" class="tab">
-    <div class="sec-head"><h2>Einstellungen</h2></div>
+    <div class="sec-head"><h2>Settings</h2></div>
     <div class="panel">
       <h3>Garmin</h3>
       <p id="connStatus"></p>
       <div id="loginWrap">
-        <p class="muted">Dein Passwort wird nur für die Anmeldung benutzt und nicht gespeichert. Auf dem Rechner bleibt ein Sitzungs-Token in <code>data/.garmin_token</code>.</p>
+        <p class="muted">Your password is only used to sign in and is not stored. A session token stays on this computer in <code>data/.garmin_token</code>.</p>
         <form id="loginForm" class="form">
           <div class="form-grid">
-            <label>E-Mail<input name="email" type="email" autocomplete="username" required /></label>
-            <label>Passwort<input name="password" type="password" autocomplete="current-password" required /></label>
+            <label>Email<input name="email" type="email" autocomplete="username" required /></label>
+            <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
           </div>
-          <button type="submit">Verbinden</button>
+          <button type="submit">Connect</button>
         </form>
         <div id="mfaBox" class="form hidden">
-          <label>Bestätigungscode<input id="mfaCode" inputmode="numeric" placeholder="123456" /></label>
-          <button id="mfaSubmit">Code bestätigen</button>
+          <label>Confirmation code<input id="mfaCode" inputmode="numeric" placeholder="123456" /></label>
+          <button id="mfaSubmit">Confirm code</button>
         </div>
         <div id="loginMsg" class="msg"></div>
       </div>
-      <button id="logoutBtn" class="ghost sm hidden">Abmelden</button>
+      <button id="logoutBtn" class="ghost sm hidden">Sign out</button>
     </div>
-    <details class="fold"><summary>Älteren Zeitraum neu laden</summary>
+    <div class="panel">
+      <h3>Language</h3>
+      <div class="seg" id="langSeg"></div>
+    </div>
+    <details class="fold"><summary>Reload an older period</summary>
       <div class="controls">
-        <select id="syncDays" aria-label="Zeitraum">
-          <option value="90">90 Tage</option>
-          <option value="180">180 Tage</option>
-          <option value="365" selected>1 Jahr</option>
-          <option value="730">2 Jahre</option>
-          <option value="0">Alles</option>
+        <select id="syncDays" aria-label="Period">
+          <option value="90">90 days</option>
+          <option value="180">180 days</option>
+          <option value="365" selected>1 year</option>
+          <option value="730">2 years</option>
+          <option value="0">Everything</option>
         </select>
-        <button id="syncBtn" class="ghost">Laden</button>
+        <button id="syncBtn" class="ghost">Reload</button>
       </div>
     </details>
-    <details class="fold"><summary>Aus Dateien importieren</summary>
-      <p class="muted">Falls die Anmeldung nicht klappt: In Garmin Connect die Aktivitätsliste als CSV exportieren und hier den Ordner angeben.</p>
+    <details class="fold"><summary>Import from files</summary>
+      <p class="muted">If signing in does not work: export the activity list as CSV in Garmin Connect and enter the folder here.</p>
       <div class="form">
-        <label>Ordner<input id="importFolder" placeholder="C:\Users\...\Downloads\garmin-export" /></label>
-        <button id="importBtn" class="ghost">Importieren</button>
+        <label>Folder<input id="importFolder" placeholder="C:\Users\...\Downloads\garmin-export" /></label>
+        <button id="importBtn" class="ghost">Import</button>
       </div>
       <div id="importMsg" class="msg"></div>
     </details>
-    <p class="muted">Alle Daten liegen auf deinem Rechner in <code>data/trainer.db</code>.</p>
+    <p class="muted">All data stays on your computer in <code>data/trainer.db</code>.</p>
   </section>
 </main>
 
-<div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Aktivität">
+<div id="detailModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Activity">
   <div class="modal-card">
-    <button class="modal-close quiet icon-only" id="modalClose" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button>
+    <button class="modal-close quiet icon-only" id="modalClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     <div id="detailContent"></div>
   </div>
 </div>
-<div id="dayModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Tag ändern">
+<div id="dayModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Change day">
   <div class="modal-card narrow">
-    <button class="modal-close quiet icon-only" id="dayModalClose" aria-label="Schließen"><svg class="ic"><use href="#i-x"/></svg></button>
+    <button class="modal-close quiet icon-only" id="dayModalClose" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
     <div id="dayModalContent"></div>
   </div>
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/vendor/scrollcraft/scrollcraft.js?v=49"></script>
-<script src="/static/app.js?v=49"></script>
+<script src="/static/vendor/scrollcraft/scrollcraft.js?v=50"></script>
+<script src="/static/app.js?v=50"></script>
 </body>
 </html>

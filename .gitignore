@@ -1,4 +1,4 @@
-# persönliche Daten: Garmin-Aktivitäten (SQLite), Backups und Login-Token
+# personal data: Garmin activities (SQLite), backups and the sign-in token
 data/
 *.db
 
@@ -7,13 +7,13 @@ data/
 __pycache__/
 *.pyc
 
-# lokale Tool-/Editor-Einstellungen
+# local tool and editor settings
 .claude/
 .vscode/
 .idea/
 
-# private Fotos (Repo ist öffentlich)
+# private photos (this repository is public)
 static/*_original.JPG
 
-# verkleinerte Kopien der privaten Fotos
+# smaller copies of the private photos
 static/foto-*.jpg

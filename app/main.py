@@ -4,18 +4,21 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import json
+import re
 import threading
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, db, garmin_sync, planner, suggestions
+from . import analytics, db, garmin_sync, i18n, suggestions
 from . import insights as training_insights
+from .i18n import tr, why
 
 BASE = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Garmin Event Trainer")
@@ -26,19 +29,36 @@ _answers: dict[Any, tuple[Any, bytes]] = {}
 _locks: dict[Any, threading.Lock] = {}
 
 
+_asked: ContextVar[str] = ContextVar("asked", default="en")     # Accept-Language of this request
+
+
+def language() -> str:
+    """The language picked in the app; before that, the one the browser asks for."""
+    saved = db.get_setting("language")
+    return saved if saved in i18n.NAMES else _asked.get()
+
+
+def spoken(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Answer in the reader's language (for answers that are not kept)."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kw: Any) -> Any:
+        return i18n.localize(fn(*args, **kw), language())
+    return wrapper
+
+
 def cached(fn: Callable[..., Any]) -> Callable[..., Response]:
     """Keep the finished answer until the database changes or a new day starts.
     Nothing has to be invalidated by hand: every write changes db.version()."""
     @functools.wraps(fn)
     def wrapper(*args: Any, **kw: Any) -> Response:
-        key = (fn.__name__, args, tuple(sorted(kw.items())))
+        lang = language()
+        key = (lang, fn.__name__, args, tuple(sorted(kw.items())))
         with _locks.setdefault(key, threading.Lock()):  # same question twice → compute once
             stamp = (db.version(), dt.date.today())     # taken BEFORE computing
             hit = _answers.get(key)
             if hit is None or hit[0] != stamp:
-                out = fn(*args, **kw)
-                body = out.body if isinstance(out, Response) else json.dumps(
-                    jsonable_encoder(out), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                out = i18n.localize(fn(*args, **kw), lang)
+                body = json.dumps(jsonable_encoder(out), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 if len(_answers) > 200:
                     _answers.clear()
                 hit = _answers[key] = (stamp, body)
@@ -49,10 +69,46 @@ def cached(fn: Callable[..., Any]) -> Callable[..., Response]:
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 
+@app.middleware("http")
+async def remember_language(request: Request, call_next: Callable[..., Any]) -> Response:
+    _asked.set(i18n.pick(request.headers.get("accept-language")))
+    return await call_next(request)
+
+
+@app.exception_handler(HTTPException)
+async def explain(_: Request, e: HTTPException) -> JSONResponse:
+    return JSONResponse({"detail": i18n.localize(e.detail, language())}, status_code=e.status_code)
+
+
+def _page(lang: str) -> str:
+    """index.html in the reader's language. The file is English; texts between tags and in
+    title/placeholder/aria-label are looked up, and app.js gets the same list."""
+    html = (BASE / "templates" / "index.html").read_text(encoding="utf-8")
+    ui = i18n.catalog(lang)["ui"]
+    head, body = html.split("<body>", 1)
+    body = re.sub(r">([^<>]+)<", lambda m: m[0].replace(m[1].strip(), ui.get(m[1].strip(), m[1].strip())) if m[1].strip() else m[0], body)
+    body = re.sub(r'\b(title|placeholder|aria-label)="([^"]+)"', lambda m: f'{m[1]}="{ui.get(m[2], m[2])}"', body)
+    data = json.dumps({"lang": lang, "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
+    return (head.replace('<html lang="en">', f'<html lang="{lang}">').replace("</head>", f"  <script>window.I18N = {data};</script>\n</head>")
+            + "<body>" + body)
+
+
 @app.get("/")
-def index() -> FileResponse:
+def index() -> HTMLResponse:
     # no-cache: otherwise the browser keeps an old page that points at old assets
-    return FileResponse(str(BASE / "templates" / "index.html"), headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(_page(language()), headers={"Cache-Control": "no-cache"})
+
+
+class LanguageIn(BaseModel):
+    language: str
+
+
+@app.post("/api/language")
+def set_language(body: LanguageIn) -> dict[str, str]:
+    if body.language not in i18n.NAMES:
+        raise HTTPException(status_code=400, detail=tr("Unknown language"))
+    db.set_setting("language", body.language)
+    return {"language": body.language}
 
 
 # ---------- models ----------
@@ -104,7 +160,7 @@ def login(body: LoginIn) -> dict[str, Any]:
     except garmin_sync.MFARequired:
         return {"status": "needs_mfa"}
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"Login fehlgeschlagen: {e}")
+        raise HTTPException(status_code=400, detail=tr("Sign-in failed: {a}", a=why(e)))
 
 
 @app.post("/api/mfa")
@@ -112,7 +168,7 @@ def mfa(body: MfaIn) -> dict[str, Any]:
     try:
         return garmin_sync.resume_mfa(body.code)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=f"MFA fehlgeschlagen: {e}")
+        raise HTTPException(status_code=400, detail=tr("The code was not accepted: {a}", a=why(e)))
 
 
 @app.post("/api/logout")
@@ -128,7 +184,7 @@ def sync(body: SyncIn) -> dict[str, Any]:
     try:
         return garmin_sync.sync(days=body.days, since_last=body.since_last)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 @app.post("/api/import")
@@ -136,7 +192,7 @@ def import_files(body: ImportIn) -> dict[str, Any]:
     try:
         return garmin_sync.import_fit_dir(body.folder)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 # ---------- analytics ----------
@@ -151,12 +207,6 @@ def summary(sport: str = "all", weeks: int = 12) -> dict[str, Any]:
 @cached
 def weekly(sport: str = "all", weeks: int = 12, metric: str = "km") -> dict[str, Any]:
     return analytics.weekly_volume(sport, weeks, metric)
-
-
-@app.get("/api/acwr")
-@cached
-def acwr(sport: str = "all") -> dict[str, Any]:
-    return analytics.acwr(sport)
 
 
 @app.get("/api/week-detail")
@@ -178,11 +228,13 @@ def activities(sport: str = "all", limit: int = 50) -> list[dict[str, Any]]:
 
 
 @app.get("/api/activity/{activity_id}")
+@spoken
 def activity(activity_id: int) -> dict[str, Any]:
     return analytics.activity_detail(activity_id)
 
 
 @app.get("/api/activity/{activity_id}/series")
+@spoken
 def activity_series(activity_id: int) -> dict[str, Any]:
     try:
         return garmin_sync.get_series(activity_id)
@@ -190,17 +242,20 @@ def activity_series(activity_id: int) -> dict[str, Any]:
         return {"available": False, "reason": str(e)}
 
 
+LEG_NAME = {"swim": tr("Swimming"), "bike": tr("Cycling"), "run": tr("Running"), "other": tr("Transition")}
+
+
 @app.get("/api/activity/{activity_id}/legs")
+@spoken
 def activity_legs(activity_id: int) -> dict[str, Any]:
     """Per-discipline breakdown of a multisport (triathlon) activity (cached)."""
     cached = db.get_setting(f"legs_{activity_id}")
     if cached:
-        return {"legs": cached}
+        return {"legs": [{**x, "label": LEG_NAME.get(x["sport"], x["sport"])} for x in cached]}
     try:
         raw = garmin_sync.multisport_legs(activity_id)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
-    label = {"swim": "Schwimmen", "bike": "Rad", "run": "Laufen"}
+        raise HTTPException(status_code=400, detail=why(e))
     out = []
     for leg in raw:
         km = (leg.get("distance_m") or 0) / 1000.0
@@ -208,7 +263,7 @@ def activity_legs(activity_id: int) -> dict[str, Any]:
         sp = leg.get("sport")
         pace = None
         if sp not in ("swim", "bike", "run") or leg.get("type") == "transition_v2":
-            out.append({"label": "Wechsel", "sport": "other", "distance_km": None,
+            out.append({"label": LEG_NAME["other"], "sport": "other", "distance_km": None,
                         "duration_s": round(dur), "pace": None, "avg_hr": None})
             continue
         if sp == "run" and km:
@@ -219,7 +274,7 @@ def activity_legs(activity_id: int) -> dict[str, Any]:
             per100 = dur / (leg["distance_m"] / 100)
             m, s = divmod(round(per100), 60)
             pace = f"{m}:{s:02d} /100m"
-        out.append({"label": label.get(sp, sp), "sport": sp, "distance_km": round(km, 2),
+        out.append({"label": LEG_NAME.get(sp, sp), "sport": sp, "distance_km": round(km, 2),
                     "duration_s": round(dur), "pace": pace,
                     "avg_hr": round(leg["avg_hr"]) if leg.get("avg_hr") else None})
     if out:
@@ -321,21 +376,23 @@ class OverrideIn(BaseModel):
     sport: str = "run"
     kind: str = "easy"
     title: str
-    intensity: str = "leicht"
+    intensity: str = "easy"
     scale: float = 1.0
     target_min: float | None = None   # if set, scale is derived to hit ~target_min
 
 
 @app.post("/api/plan/override")
+@spoken
 def set_override(body: OverrideIn) -> dict[str, Any]:
     scale = body.scale
     if body.target_min:
-        scale = suggestions.scale_for_target(body.sport, body.kind, body.title, body.target_min)
-    db.set_override(body.date, body.sport, body.kind, body.title, body.intensity, scale)
+        scale = suggestions.scale_for_target(body.sport, body.kind, i18n.canon(body.title), body.target_min)
+    db.set_override(body.date, body.sport, body.kind, i18n.canon(body.title), body.intensity, scale)
     return suggestions.build()
 
 
 @app.delete("/api/plan/override/{date}")
+@spoken
 def clear_override(date: str) -> dict[str, Any]:
     db.del_override(date)
     return suggestions.build()
@@ -346,12 +403,13 @@ class SecondIn(BaseModel):
     sport: str = "strength"
     kind: str = "strength"      # "none" = no second session on that day
     title: str = ""
-    intensity: str = "leicht"
+    intensity: str = "easy"
 
 
 @app.post("/api/plan/second")
+@spoken
 def set_second(body: SecondIn) -> dict[str, Any]:
-    db.set_second(body.date, body.sport, body.kind, body.title, body.intensity)
+    db.set_second(body.date, body.sport, body.kind, i18n.canon(body.title), body.intensity)
     return suggestions.build()
 
 
@@ -361,6 +419,7 @@ class RebalanceIn(BaseModel):
 
 
 @app.post("/api/plan/rebalance")
+@spoken
 def rebalance(body: RebalanceIn) -> dict[str, Any]:
     return suggestions.rebalance_week(body.week_monday, body.anchor_date)
 
@@ -370,18 +429,19 @@ class WorkoutPushIn(BaseModel):
 
 
 @app.post("/api/workout/push")
+@spoken
 def workout_push(body: WorkoutPushIn) -> dict[str, Any]:
     data = suggestions.build()
     day = next((d for d in (data.get("week", []) + data.get("next_week", []))
                 if d.get("date") == body.date), None)
     if not day:
-        raise HTTPException(status_code=404, detail="Tag nicht im aktuellen Plan.")
+        raise HTTPException(status_code=404, detail=tr("This day is not in the current plan."))
     if not garmin_sync.pushable(day):
-        raise HTTPException(status_code=400, detail="Nur einfache Lauf-/Rad-Einheiten können gesendet werden (kein Brick/Ruhetag).")
+        raise HTTPException(status_code=400, detail=tr("Only plain running and cycling sessions can be sent (no brick or rest day)."))
     try:
         return garmin_sync.push_workout(day, body.date, suggestions._run_paces(suggestions._goal()), analytics.estimate_ftp())
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 class WeekPushIn(BaseModel):
@@ -389,6 +449,7 @@ class WeekPushIn(BaseModel):
 
 
 @app.post("/api/workout/push-week")
+@spoken
 def workout_push_week(body: WeekPushIn) -> dict[str, Any]:
     """Send all remaining run/bike sessions of a week to the Garmin calendar."""
     import datetime as dt
@@ -396,13 +457,13 @@ def workout_push_week(body: WeekPushIn) -> dict[str, Any]:
     week = next((w for w in (data.get("week"), data.get("next_week"))
                  if w and w[0].get("date") == body.week_monday), None)
     if not week:
-        raise HTTPException(status_code=404, detail="Woche nicht im aktuellen Plan.")
+        raise HTTPException(status_code=404, detail=tr("This week is not in the current plan."))
     today = dt.date.today().isoformat()
     days = [d for d in week if d["date"] >= today and not d.get("done")]
     try:
         return garmin_sync.push_week(days, suggestions._run_paces(suggestions._goal()), analytics.estimate_ftp())
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 class ResetWeekIn(BaseModel):
@@ -410,6 +471,7 @@ class ResetWeekIn(BaseModel):
 
 
 @app.post("/api/plan/reset-week")
+@spoken
 def reset_week(body: ResetWeekIn) -> dict[str, Any]:
     """Drop all manual overrides for a week → back to the auto-plan."""
     import datetime as dt
@@ -459,7 +521,7 @@ def routes_sync(body: RouteSyncIn) -> dict[str, Any]:
     try:
         return garmin_sync.sync_routes(body.sport, body.days, body.limit)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 @app.post("/api/weather/sync")
@@ -467,7 +529,7 @@ def weather_sync(body: RouteSyncIn) -> dict[str, Any]:
     try:
         return garmin_sync.sync_weather(body.sport, body.days, body.limit)
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 # ---------- events + plan ----------
@@ -509,7 +571,7 @@ def update_event_config(event_id: int, body: dict[str, Any]) -> dict[str, Any]:
     import datetime as dt
     ev = db.get_event(event_id)
     if not ev:
-        raise HTTPException(status_code=404, detail="Event nicht gefunden")
+        raise HTTPException(status_code=404, detail=tr("Event not found"))
     old = ev.get("config") or {}
     new = {**body, **{k: old[k] for k in ("plan_start", "start_km") if k in old}}
     db.set_event_config(event_id, new)
@@ -525,33 +587,10 @@ def remove_event(event_id: int) -> dict[str, Any]:
     return {"status": "ok"}
 
 
-@app.get("/api/plan/{event_id}")
-def plan(event_id: int) -> JSONResponse:
-    ev = db.get_event(event_id)
-    if not ev:
-        raise HTTPException(status_code=404, detail="Event nicht gefunden")
-    result = planner.generate_plan(
-        sport=ev["sport"],
-        event_date=ev["date"],
-        target_km=ev["target_distance_km"],
-        goal_time_s=ev["goal_time_s"],
-    )
-    result["event"] = ev
-    return JSONResponse(result)
-
-
 @app.get("/api/plan-overview/{event_id}")
 @cached
-def plan_overview(event_id: int) -> JSONResponse:
-    return JSONResponse(suggestions.plan_overview(event_id))
-
-
-@app.get("/api/plan/{event_id}/thisweek")
-def plan_thisweek(event_id: int) -> JSONResponse:
-    ev = db.get_event(event_id)
-    if not ev:
-        raise HTTPException(status_code=404, detail="Event nicht gefunden")
-    return JSONResponse(suggestions.event_week_fill(event_id))
+def plan_overview(event_id: int) -> dict[str, Any]:
+    return suggestions.plan_overview(event_id)
 
 
 def _warm_up() -> None:

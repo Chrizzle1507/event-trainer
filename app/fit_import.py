@@ -13,6 +13,8 @@ import os
 import re
 from typing import Any
 
+from .i18n import tr
+
 RUN_HINT = re.compile(r"run|lauf", re.I)
 BIKE_HINT = re.compile(r"cycl|bik|rad|ride", re.I)
 
@@ -97,8 +99,8 @@ def parse_fit_folder(folder: str) -> list[dict[str, Any]]:
             from fitparse import FitFile  # type: ignore
         except ImportError:
             raise RuntimeError(
-                "Zum Einlesen von .fit-Dateien bitte 'pip install fitparse' ausführen. "
-                "Alternativ die Aktivitätsliste als CSV aus Garmin Connect exportieren."
+                tr("To read .fit files, please run 'pip install fitparse'. "
+                   "Or export the activity list as CSV from Garmin Connect.")
             )
         for fp in fit_files:
             rows.append(_parse_fit(fp, FitFile))
