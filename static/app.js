@@ -35,7 +35,10 @@ function fmtPaceS(s) { return `${~~(s / 60)}:${pad(Math.round(s % 60))}`; }
 // ---------- shared bits ----------
 const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const SPORT_LABEL = { run: "Laufen", bike: "Rad", swim: "Schwimmen", strength: "Kraft", hike: "Wandern", multi: "Multisport", tri: "Triathlon", other: "Sonstiges" };
-const SPORT_COLOR = { run: "#257de0", bike: "#12a573", swim: "#ee7fac", strength: "#6a4ce2", hike: "#c98500", multi: "#6b7280", other: "#a4aebb" };
+// colours live in style.css and change with the theme, so they are read when they are needed
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const SPORT_COLOR = {};
+["run", "bike", "swim", "strength", "hike", "multi", "other"].forEach(k => Object.defineProperty(SPORT_COLOR, k, { enumerable: true, get: () => css("--" + k) }));
 // Garmin activity type → readable label (Yoga etc. are stored as sport "other")
 const TYPE_LABEL = { yoga: "Yoga", hiit: "HIIT", strength_training: "Kraft", indoor_cardio: "Cardio", elliptical: "Crosstrainer",
   fitness_equipment: "Fitness", cross_country_skiing_ws: "Langlauf", badminton: "Badminton", hiking: "Wandern" };
@@ -69,15 +72,34 @@ const loadLib = src => libs[src] ||= new Promise((ok, fail) => {
 let chartReady = null, mapReady = null;
 const needChart = () => chartReady ||= loadLib("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js").then(chartDefaults).catch(e => { chartReady = null; throw e; });
 const needMap = () => mapReady ||= Promise.all([loadLib("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"),
-  loadLib("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js").then(() => loadLib("https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"))]).catch(e => { mapReady = null; throw e; });
+  loadLib("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js").then(() => loadLib("https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"))]).then(() => {
+    // the heat layer cannot draw while the map is hidden (window resized on another tab)
+    const draw = L.HeatLayer.prototype._redraw; L.HeatLayer.prototype._redraw = function () { if (this._map?.getSize().x) draw.call(this); else this._frame = null; };
+  }).catch(e => { mapReady = null; throw e; });
 function chartDefaults() {
   Chart.defaults.font.family = '"Archivo", system-ui, sans-serif';
   Chart.defaults.font.size = 12.5;
-  Chart.defaults.color = "#565e6b";
+  chartTheme();
   Chart.defaults.maintainAspectRatio = false;
   Chart.defaults.plugins.legend.labels.boxWidth = 10; Chart.defaults.plugins.legend.labels.boxHeight = 10;
-  Object.assign(Chart.defaults.plugins.tooltip, { backgroundColor: "#12161c", padding: 10, cornerRadius: 8 });
+  Object.assign(Chart.defaults.plugins.tooltip, { padding: 10, cornerRadius: 8 });
 }
+function chartTheme() { Chart.defaults.color = css("--muted"); Chart.defaults.plugins.tooltip.backgroundColor = css("--tooltip"); }
+// ---------- light / dark ----------
+function labelTheme() {
+  const dark = document.documentElement.dataset.theme === "dark", b = $("#themeBtn");
+  b.title = dark ? "Hell" : "Dunkel"; b.setAttribute("aria-label", dark ? "Zu heller Ansicht wechseln" : "Zu dunkler Ansicht wechseln");
+  $("meta[name=theme-color]").content = dark ? "#181c22" : "#ffffff";
+}
+$("#themeBtn").onclick = () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("theme", t); } catch {}
+  labelTheme();
+  if (window.Chart) chartTheme();
+  if (activeTab === "analyse") loadAnalyse();          // charts are drawn on canvas and need the new colours
+};
+labelTheme();
 // scroll engine (vendor/scrollcraft): drives the photo depth in the today card
 let sc = null;
 function scMount() { if (!window.ScrollCraft) return; if (sc) sc.destroy(); sc = ScrollCraft.mount(document); }
@@ -434,13 +456,13 @@ function renderHeat(h) {
     ${h.verdict ? `<p style="margin-top:12px">${h.verdict}</p>` : ""}`;
 }
 
-const AX = { color: "#565e6b" }, GRID = { color: "#e6e9ed" }, NOBORDER = { display: false };
-const lineScales = (n = 8) => ({ x: { ticks: { ...AX, autoSkip: true, maxTicksLimit: n, maxRotation: 0 }, grid: { display: false }, border: NOBORDER }, y: { ticks: { ...AX, maxTicksLimit: 5 }, grid: GRID, border: NOBORDER } });
+const AX = { get color() { return css("--muted"); } }, GRID = { get color() { return css("--grid"); } }, NOBORDER = { display: false };
+const lineScales = (n = 8) => ({ x: { ticks: { ...AX, autoSkip: true, maxTicksLimit: n, maxRotation: 0 }, grid: { display: false }, border: NOBORDER }, y: { ticks: { ...AX, maxTicksLimit: 5 }, grid: { ...GRID }, border: NOBORDER } });
 const simpleLine = (id, labels, data, color) => new Chart($("#" + id), { type: "line",
   data: { labels, datasets: [{ data, borderColor: color, borderWidth: 2, tension: .25, spanGaps: true, cubicInterpolationMode: "monotone", pointRadius: 2.5, pointBackgroundColor: color, pointHoverRadius: 5 }] },
   options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false } }, scales: lineScales() } });
 // intensity ramp Z1..Z5: one hue, light → dark
-const ZC = ["#efa0a1", "#e5696c", "#d3131b", "#9d0d14", "#62070b"];
+const ZC = [1, 2, 3, 4, 5].map(i => `var(--z${i})`);
 
 let bikePowerChart, curveChart, fitChart;
 function renderCurve(c) {
@@ -451,7 +473,7 @@ function renderCurve(c) {
   const opt = lineScales(); Object.assign(opt.y, { type: "logarithmic", min: 100, max: 1600 });   // sprint and hour in one picture
   opt.y.ticks = { ...AX, autoSkip: false, callback: v => [100, 200, 400, 800, 1600].includes(v) ? v : null }; opt.y.afterBuildTicks = a => { a.ticks = [100, 200, 400, 800].map(value => ({ value })); };
   const all = [...c.now, ...c.before].filter(Boolean); opt.y.max = Math.max(...all) * 1.15; opt.y.min = Math.min(100, ...all);
-  curveChart = new Chart($("#curveChart"), { type: "line", data: { labels: c.labels, datasets: [ds("Letzte 90 Tage", c.now, SPORT_COLOR.bike, 3), ds("90 Tage davor", c.before, "#a4aebb", 2)] },
+  curveChart = new Chart($("#curveChart"), { type: "line", data: { labels: c.labels, datasets: [ds("Letzte 90 Tage", c.now, SPORT_COLOR.bike, 3), ds("90 Tage davor", c.before, css("--other"), 2)] },
     options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: x => `${x.dataset.label}: ${x.parsed.y} W` } } }, scales: opt } });
   const w = v => v ? `${v} W` : "–";
   $("#curveBox").innerHTML = `<table><thead><tr><th>Dauer</th><th class="num">Letzte 90 Tage</th><th class="num">Davor</th><th class="num">Vor einem Jahr</th></tr></thead><tbody>
@@ -483,7 +505,7 @@ function renderVolume(wv) {
   $("#volumeDetail").innerHTML = "";
   const used = wv.series.filter(s => s.data.some(x => x > 0));
   const datasets = used.map(s => ({ label: s.label, data: s.data, backgroundColor: SPORT_COLOR[s.sport] || SPORT_COLOR.other,
-    stack: "v", borderRadius: 3, borderColor: "#fff", borderWidth: { top: 2 }, maxBarThickness: 44 }));
+    stack: "v", borderRadius: 3, borderColor: css("--panel") || css("--sc-surface"), borderWidth: { top: 2 }, maxBarThickness: 44 }));
   const sc2 = lineScales(14); sc2.x.stacked = sc2.y.stacked = true; sc2.y.beginAtZero = true;
   volumeChart = new Chart($("#volumeChart"), { type: "bar", data: { labels: wv.labels, datasets },
     options: { onClick: (e, els, ch) => { const hit = ch.getElementsAtEventForMode(e, "index", { intersect: false }, true); if (hit.length) showWeekDetail(hit[0].index); },
@@ -514,13 +536,13 @@ const FORM_EXPLAIN = `<details class="explain"><summary>Was bedeuten die Werte?<
   <p><b>Fitness</b> ist der Schnitt deiner Last über 42 Tage und ändert sich langsam. <b>Ermüdung</b> ist der Schnitt über 7 Tage.</p>
   <p><b>Form</b> ist Fitness minus Ermüdung. Vor einem Rennen soll sie im Plus sein, im Aufbau sind −10 bis −25 normal.</p></div></details>`;
 // named areas behind the curve, so a value explains itself (limits as in form_curve)
-const FORM_BANDS = [[8, Infinity, "#e3f4ee", "Frisch"], [-10, 8, "#f4f6f8", "Ausgeglichen"], [-25, -10, "#fdf1e3", "Im Aufbau"], [-Infinity, -25, "#fbe5e5", "Stark ermüdet"]];
+const FORM_BANDS = [[8, Infinity, "--form-fresh", "Frisch"], [-10, 8, "--form-even", "Ausgeglichen"], [-25, -10, "--form-build", "Im Aufbau"], [-Infinity, -25, "--form-tired", "Stark ermüdet"]];
 const formBands = { id: "formBands", beforeDatasetsDraw({ ctx, chartArea: a, scales: { y } }) {
   ctx.save();
   FORM_BANDS.forEach(([lo, hi, fill]) => {
     const top = Math.max(a.top, y.getPixelForValue(Math.min(hi, y.max))), bot = Math.min(a.bottom, y.getPixelForValue(Math.max(lo, y.min)));
     if (bot - top < 1) return;
-    ctx.fillStyle = fill; ctx.fillRect(a.left, top, a.width, bot - top);
+    ctx.fillStyle = css(fill); ctx.fillRect(a.left, top, a.width, bot - top);
   });
   ctx.restore();
 }, afterDatasetsDraw({ ctx, chartArea: a, scales: { y } }) {      // names on top of the curve, on their own ground
@@ -528,8 +550,8 @@ const formBands = { id: "formBands", beforeDatasetsDraw({ ctx, chartArea: a, sca
   FORM_BANDS.forEach(([lo, hi, fill, name]) => {
     const top = Math.max(a.top, y.getPixelForValue(Math.min(hi, y.max))), bot = Math.min(a.bottom, y.getPixelForValue(Math.max(lo, y.min)));
     if (bot - top < 20) return;
-    ctx.fillStyle = fill; ctx.fillRect(a.left + 2, top + 2, ctx.measureText(name).width + 12, 17);
-    ctx.fillStyle = "#565e6b"; ctx.fillText(name, a.left + 8, top + 5);
+    ctx.fillStyle = css(fill); ctx.fillRect(a.left + 2, top + 2, ctx.measureText(name).width + 12, 17);
+    ctx.fillStyle = css("--muted"); ctx.fillText(name, a.left + 8, top + 5);
   });
   ctx.restore();
 } };
@@ -540,8 +562,8 @@ function renderFormChart(f) {
   const line = (id, data, color, name, extra = {}, plugins = []) => { const sc2 = lineScales(10); Object.assign(sc2.y, extra);
     return new Chart($(id), { type: "line", plugins, data: { labels: f.labels.map(fmtDateShort), datasets: [{ label: name, data, borderColor: color, borderWidth: 2.5, tension: .3, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: color }] },
       options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${name}: ${de(c.parsed.y)}` } } }, scales: sc2 } }); };
-  formChart = line("#formChart", f.tsb, "#14161c", "Form", { grid: { display: false }, suggestedMin: -30, suggestedMax: 15 }, [formBands]);
-  fitChart = line("#fitChart", f.ctl, "#257de0", "Fitness", { beginAtZero: true });
+  formChart = line("#formChart", f.tsb, css("--sc-ink"), "Form", { grid: { display: false }, suggestedMin: -30, suggestedMax: 15 }, [formBands]);
+  fitChart = line("#fitChart", f.ctl, SPORT_COLOR.run, "Fitness", { beginAtZero: true });
   $("#formLegend").innerHTML = FORM_EXPLAIN;
 }
 function renderPace(e) {
@@ -632,7 +654,7 @@ function ensureMap() {
 }
 async function loadMap() {
   try { await needMap(); } catch (e) { $("#mapMsg").textContent = e.message; return; }
-  ensureMap(); setTimeout(() => map.invalidateSize(), 120);
+  ensureMap(); map.invalidateSize({ animate: false });      // measure now: the window may have changed while the map was hidden
   const weeks = +$("#mapHorizon").value;
   const data = await api(`/api/routes?sport=${mapSportF}&weeks=${weeks}`);
   const away = drawHeat(data.routes) || 0;
@@ -748,9 +770,9 @@ function drawSeriesCharts(d, s) {
     mk("scPace", s.pace, col, c => fmtPaceS(c.parsed.y) + " /km", { reverse: true, min: lo, max: hi, ticks: { stepSize: hi - lo > 180 ? 60 : 30, maxTicksLimit: 8, callback: x => fmtPaceS(x) } });
   }
   else mk("scPace", s.pace.map(p => p ? 3600 / p : null), col, c => de(c.parsed.y.toFixed(1)) + " km/h");
-  mk("scHr", s.hr, "#d3131b", c => c.parsed.y + " bpm");
-  if (s.power) mk("scPw", s.power, "#6a4ce2", c => c.parsed.y + " W");
-  if (s.elevation) mk("scEl", s.elevation, "#565e6b", c => Math.round(c.parsed.y) + " m");
+  mk("scHr", s.hr, css("--accent-text") || css("--accent"), c => c.parsed.y + " bpm");
+  if (s.power) mk("scPw", s.power, SPORT_COLOR.strength, c => c.parsed.y + " W");
+  if (s.elevation) mk("scEl", s.elevation, css("--muted"), c => Math.round(c.parsed.y) + " m");
 }
 $("#modalClose").onclick = () => { $("#detailModal").classList.add("hidden"); detailCharts.forEach(c => c.destroy()); detailCharts = []; };
 $("#detailModal").onclick = e => { if (e.target.id === "detailModal") $("#modalClose").onclick(); };
@@ -944,8 +966,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=40" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=40" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=41" alt="" /><img class="night" src="/static/loco-dark.svg?v=41" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=41" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {

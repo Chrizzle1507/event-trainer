@@ -4,12 +4,20 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Event TRAINer</title>
+  <meta name="theme-color" content="#ffffff" />
+  <script>
+    // before the first paint, otherwise a dark page would flash white
+    (() => { let t = null; try { t = localStorage.getItem("theme"); } catch {}
+      if (t !== "dark" && t !== "light") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+      document.querySelector("meta[name=theme-color]").content = t === "dark" ? "#181c22" : "#ffffff"; })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="/static/loco.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=40" />
-  <link rel="stylesheet" href="/static/style.css?v=40" />
+  <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=41" />
+  <link rel="stylesheet" href="/static/style.css?v=41" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -22,6 +30,7 @@
   <symbol id="i-multi" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 13l9 5 9-5"/></symbol>
   <symbol id="i-other" viewBox="0 0 24 24"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></symbol>
   <symbol id="i-rest" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M2 12h2M20 12h2M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
@@ -37,7 +46,8 @@
 
 <header class="top">
   <a class="brand" href="/" aria-label="Event TRAINer, Startseite">
-    <img src="/static/loco.svg?v=40" alt="" width="822" height="480" />
+    <img class="daylight" src="/static/loco.svg?v=41" alt="" width="822" height="480" />
+    <img class="night" src="/static/loco-dark.svg?v=41" alt="" width="822" height="480" />
     <span>Event <b>TRAIN</b>er</span>
   </a>
   <nav class="tabs" aria-label="Bereiche">
@@ -48,6 +58,7 @@
   </nav>
   <div class="top-tools">
     <button id="syncNewBtn" class="quiet" title="Neue Aktivitäten von Garmin holen"><svg class="ic"><use href="#i-sync"/></svg><span id="syncLabel">Sync</span></button>
+    <button id="themeBtn" class="quiet icon-only" title="Dunkel" aria-label="Zu dunkler Ansicht wechseln"><svg class="ic daylight"><use href="#i-rest"/></svg><svg class="ic night"><use href="#i-sun"/></svg></button>
     <button data-tab="setup" class="quiet icon-only" title="Einstellungen" aria-label="Einstellungen"><svg class="ic"><use href="#i-gear"/></svg></button>
   </div>
 </header>
@@ -59,7 +70,7 @@
       Noch keine Trainingsdaten. Verbinde zuerst dein Garmin-Konto in den Einstellungen.
     </div>
     <div class="today" data-sc-act="flow">
-      <div class="today-photo"><img src="/static/foto-start.jpg?v=40" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
+      <div class="today-photo"><img src="/static/foto-start.jpg?v=41" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
       <div id="todayBox" class="today-body"></div>
     </div>
     <div id="hintBox"></div>
@@ -322,7 +333,7 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/vendor/scrollcraft/scrollcraft.js?v=40"></script>
-<script src="/static/app.js?v=40"></script>
+<script src="/static/vendor/scrollcraft/scrollcraft.js?v=41"></script>
+<script src="/static/app.js?v=41"></script>
 </body>
 </html>
