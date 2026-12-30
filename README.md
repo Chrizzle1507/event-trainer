@@ -11,7 +11,7 @@ The interface speaks English and German (switch it in the settings).
 
 ## What it does
 
-- **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
+- **Start**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
 - **Plan**: week by week up to a run, a triathlon or a ride, made in four steps: your goal, where you stand
   (read from your recorded training), your time per day, a preview. From the first 5 km with walking breaks
   to a fast marathon or a long-distance triathlon
