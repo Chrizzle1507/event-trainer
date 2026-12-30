@@ -14,7 +14,7 @@ from typing import Any
 
 from garminconnect import Garmin
 
-from . import db
+from . import db, focus
 from .i18n import tr
 
 TOKEN_DIR = Path(__file__).resolve().parent.parent / "data" / ".garmin_token"
@@ -181,6 +181,11 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
         sync_vo2max(api)
     except Exception:  # noqa: BLE001 (nice to have, the activities are in)
         pass
+    try:
+        sync_gear(api)
+    except Exception:  # noqa: BLE001
+        pass
+    focus.note_ftp()
     runs = sum(1 for r in rows if r["sport"] == "run")
     bikes = sum(1 for r in rows if r["sport"] == "bike")
     return {"status": "ok", "fetched": n, "runs": runs, "bikes": bikes, **span}
@@ -209,6 +214,30 @@ def sync_vo2max(api: Garmin | None = None) -> int:
         start = end + dt.timedelta(days=1)
     db.set_vo2max(rows)
     return len(rows)
+
+
+def sync_gear(api: Garmin | None = None) -> int:
+    """Shoes, bikes and other gear from Garmin Connect. Only reads. Gear without a new kilometre keeps its
+    list of activities, so a normal sync needs one request per item."""
+    api = api or _client_from_token()
+    owner = next((o for a in reversed(db.get_activities()) if (o := json.loads(a["raw"] or "{}").get("ownerId"))), None)
+    found = api.get_gear(owner or api.get_user_profile()["id"]) or []
+    known = {g["uuid"]: g for g in db.get_gear()}
+    items, uses = [], {}
+    for g in found:
+        uuid, old = g["uuid"], known.get(g["uuid"])
+        stats = api.get_gear_stats(uuid) or {}
+        limit = (g.get("maximumMeters") or 0) / 1000
+        items.append({"uuid": uuid, "type": (g.get("gearTypeName") or "other").lower(),
+                      "name": g.get("displayName") or g.get("customMakeModel") or g.get("gearModelName"),
+                      "model": g.get("customMakeModel") if g.get("displayName") else None,
+                      "active": int(g.get("gearStatusName") == "active"), "since": (g.get("dateBegin") or "")[:10] or None,
+                      "km": round((stats.get("totalDistance") or 0) / 1000, 1), "count": stats.get("totalActivities") or 0,
+                      "max_km": limit or None})
+        if not old or old["count"] != items[-1]["count"] or len(old["activities"]) != old["count"]:
+            uses[uuid] = [a["activityId"] for a in api.get_gear_activities(uuid) or [] if a.get("activityId")]
+    db.set_gear(items, uses)
+    return len(items)
 
 
 def _fetch_all(api: Garmin, batch: int = 100, hard_cap: int = 10000) -> list[dict[str, Any]]:
@@ -419,8 +448,7 @@ def _steps_for_run(session: dict, paces: dict) -> list:
     det = session.get("detail", {}) or {}
     text = det.get("text", "") or ""
     title = session.get("title", "") or ""
-    E, T, I, MP = (paces or {}).get("E", "5:30"), (paces or {}).get("T", "4:05"), \
-        (paces or {}).get("I", "3:49"), (paces or {}).get("MP", "4:20")
+    E, T, I, MP = ((paces or {}).get(k) for k in ("E", "T", "I", "MP"))    # unknown pace → step without a target
 
     def paced(step, pace):
         tt, lo, hi = _pace_target(pace)
@@ -441,21 +469,38 @@ def _steps_for_run(session: dict, paces: dict) -> list:
     interval_type = any(w in title for w in ("nterval", "VO₂", "Yasso", "Mile", "800", "400", "1000")) \
         or "000 m" in text
     ppace = I if interval_type else T
-    pm = _re.search(r"\((\d:\d\d)\s*/km\)", text) or _re.search(r"@\s*(\d:\d\d)", text)
+    pm = _re.search(r"\((\d+:\d\d)\s*/km\)", text) or _re.search(r"@\s*(\d+:\d\d)", text)
     if pm:
         ppace = pm.group(1)
-    rep = _re.search(r"(\d+)\s*[×x]\s*(\d+)(?:[–\-]\d+)?\s*(m|min)", text)
-    if rep:
-        n, val, unit = int(rep.group(1)), int(rep.group(2)), rep.group(3)
-        work = create_distance_interval_step(val, 1) if unit == "m" else create_interval_step(val * 60, 1)
-        paced(work, ppace)
-        recm = _re.search(r"(\d+)(?:[–\-]\d+)?\s*min\s*jog", text)
-        rec_s = int(recm.group(1)) * 60 if recm else 120
-        steps.append(create_repeat_group(n, [work, create_recovery_step(rec_s, 2)], order))
-    else:
-        blk = create_interval_step(20 * 60, order)   # continuous tempo block
-        paced(blk, ppace)
-        steps.append(blk)
+    def work(val: str, unit: str, pace, pos: int = 1):
+        step = (create_interval_step(int(val) * 60, pos) if unit == "min" else create_interval_step(int(val), pos) if unit == "s"
+                else create_distance_interval_step(int(val) * (1000 if unit == "km" else 1), pos))
+        return paced(step, pace)
+
+    recm = _re.search(r"(\d+)(?:[–\-]\d+)?\s*min\s*jog", text)
+    recs = _re.search(r"(\d+)(?:[–\-]\d+)?\s*s\s*jog", text)
+    rec_s = int(recm.group(1)) * 60 if recm else int(recs.group(1)) if recs else 120
+    unit = r"(\d+)(?:[–\-]\d+)?\s*(min|km|m|s)\b"
+    sets = _re.search(r"(\d+)×\((\d+)×" + unit + r"\)", text)                       # 3×(4×400 m)
+    pair = _re.search(r"(\d+)×\(" + unit + r"([^/]*)/\s*" + unit + r"([^)]*)\)", text)   # 5×(1 km fast / 1 km steady)
+    reps = _re.findall(r"(\d+)\s*[×x]\s*" + unit, text)
+    if "strides · then" in text:                    # the strides only wake up the legs, the efforts come after
+        reps = reps[1:]
+    if sets:
+        n, k, val, u = sets.groups()
+        inner = create_repeat_group(int(k), [work(val, u, ppace), create_recovery_step(90, 2)], 1)
+        steps.append(create_repeat_group(int(n), [inner, create_recovery_step(180, 2)], order))
+    elif pair:
+        n, v1, u1, t1, v2, u2, t2 = pair.groups()
+        p1, p2 = (_re.search(r"\d:\d\d", t) for t in (t1, t2))
+        steps.append(create_repeat_group(int(n), [work(v1, u1, p1 and p1.group()), work(v2, u2, p2 and p2.group(), 2)], order))
+    elif reps:
+        n, val, u = reps[0]
+        uphill = "uphill" in text                   # pace says nothing on a climb
+        steps.append(create_repeat_group(int(n), [work(val, u, None if uphill else ppace), create_recovery_step(rec_s, 2)], order))
+    else:   # one block without a break, as long as the text says
+        blk = _re.search(r"(?:·|last)\s*" + unit, text)
+        steps.append(work(*(blk.groups() if blk else ("20", "min")), ppace, order))
     order += 1
     steps.append(create_cooldown_step(10 * 60, order))
     return steps

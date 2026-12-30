@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, db, garmin_sync, i18n, suggestions
+from . import analytics, db, focus, garmin_sync, i18n, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
 
@@ -323,6 +323,7 @@ class FtpIn(BaseModel):
 @app.post("/api/ftp")
 def set_ftp(body: FtpIn) -> dict[str, Any]:
     db.set_setting("ftp_override", body.value)
+    focus.note_ftp()
     return {"ftp": analytics.estimate_ftp()}
 
 
@@ -364,6 +365,12 @@ def run_analysis() -> dict[str, Any]:
     return {"vo2": training_insights.vo2_trend(), "road": training_insights.road(_race_plan()),
             "pace": pace, "compare": training_insights.run_compare(pulse=pace.get("pulse")),
             "long": training_insights.long_runs(), "heat": analytics.heat_impact()}
+
+
+@app.get("/api/gear")
+@cached
+def gear() -> list[dict[str, Any]]:
+    return training_insights.gear()
 
 
 @app.get("/api/power-curve")
@@ -555,7 +562,7 @@ def create_event(body: EventIn) -> dict[str, Any]:
 
 
 DEFAULT_WEEK_CONFIG = {"sessions": {"run": 2, "bike": 2, "swim": 1, "strength": 1},
-                       "quality": 1, "long": 1, "weekly_hours": 8}
+                       "quality": 1, "long": 1, "weekly_hours": 8, "focus": focus.DEFAULT}
 
 
 @app.get("/api/week-config")
@@ -565,8 +572,20 @@ def get_week_config() -> dict[str, Any]:
 
 @app.post("/api/week-config")
 def set_week_config(body: dict[str, Any]) -> dict[str, Any]:
+    old = db.get_setting("week_config")
     db.set_setting("week_config", body)
+    if suggestions._goal().get("is_default"):       # this week is planned with it: old reshuffles no longer fit
+        db.clear_auto_overrides_since(dt.date.today().isoformat())
+    if focus.key(old) != focus.key(body):
+        focus.restart()
     return {"status": "ok"}
+
+
+@app.get("/api/focus")
+@cached
+def focus_overview() -> dict[str, Any]:
+    """The current block of the plan without an event."""
+    return focus.overview(get_week_config(), suggestions._run_paces(), analytics.estimate_ftp())
 
 
 @app.put("/api/events/{event_id}/config")
@@ -588,7 +607,10 @@ def update_event_config(event_id: int, body: dict[str, Any]) -> dict[str, Any]:
 @app.delete("/api/events/{event_id}")
 def remove_event(event_id: int) -> dict[str, Any]:
     import datetime as dt
+    ev = db.get_event(event_id)
     db.delete_event(event_id)
+    if ev and ev["date"] >= dt.date.today().isoformat() and suggestions._goal().get("is_default"):
+        focus.restart()
     db.clear_overrides_since(dt.date.today().isoformat())   # goal gone → drop its edits
     return {"status": "ok"}
 

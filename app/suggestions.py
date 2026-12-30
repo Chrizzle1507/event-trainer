@@ -2,7 +2,7 @@
 
 Reads recent activities to adapt today's recommendation (skip / go easy after a
 hard or long day; add a key session after rest). Uses the nearest upcoming event
-as the goal, or a sensible default (Olympic-distance triathlon in ~3 months).
+as the goal. Without one the plan follows a focus, see focus.py.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-from . import analytics, db, planner
+from . import analytics, db, focus, planner
 from .i18n import apply, day as short_day, join, num, tr
 
 DAY_NAMES = [tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")]
@@ -203,6 +203,15 @@ def _ramp_week(cfg: dict[str, Any], plan_weeks: list[dict[str, Any]]) -> int | N
     return int(frm)
 
 
+def _week_cfg(cfg: dict[str, Any], ph: dict[str, Any] | None) -> dict[str, Any]:
+    """The configuration of the week described by `ph` (event phase or focus week)."""
+    if not ph:
+        return _cfg_for_week(cfg)
+    if ph.get("focus"):
+        return focus.week_config(cfg, ph)
+    return _cfg_for_week(cfg, ph["week_no"], ph["phase"], bool(ph.get("deload")), ph.get("ramp_week"))
+
+
 def _cfg_for_week(cfg: dict[str, Any], week_no: int | None = None, phase: str | None = None,
                   deload: bool = False, ramp_week: int | None = None) -> dict[str, Any]:
     """The configuration that actually applies in a given plan week.
@@ -234,7 +243,7 @@ def _cfg_for_week(cfg: dict[str, Any], week_no: int | None = None, phase: str | 
 def _sessions_from_config(cfg: dict[str, Any], goal_sport: str, is_event: bool = False) -> list[tuple[str, str]]:
     sess: list[tuple[str, str]] = []
     counts = dict(cfg.get("sessions", {}))
-    long_sport = "run" if goal_sport == "run" else ("bike" if counts.get("bike") else "run")
+    long_sport = cfg.get("long_sport") or ("run" if goal_sport == "run" else ("bike" if counts.get("bike") else "run"))
     for _ in range(cfg.get("long", 1)):
         if counts.get(long_sport, 0) > 0:
             sess.append(("long", long_sport)); counts[long_sport] -= 1
@@ -260,7 +269,7 @@ def _sessions_from_config(cfg: dict[str, Any], goal_sport: str, is_event: bool =
 def _quota_from_config(cfg: dict[str, Any]) -> dict[str, Any]:
     return {"sports": dict(cfg.get("sessions", {})),
             "quality": cfg.get("quality", 1), "long": cfg.get("long", 1),
-            "quality_sports": cfg.get("quality_sports")}
+            "quality_sports": cfg.get("quality_sports"), "long_sport": cfg.get("long_sport")}
 
 
 def _layout_from_config(cfg: dict[str, Any], goal_sport: str, is_event: bool = False) -> dict[int, tuple]:
@@ -311,7 +320,9 @@ def _phase_context(goal: dict[str, Any], monday: dt.date) -> dict[str, Any] | No
     """Long-term periodisation: derive the current & next week's training phase
     (Base/Build/Peak/Taper), a volume scale and the long-session distance from a
     real event plan. Volume ramps toward the event and drops in the taper."""
-    if goal.get("is_default") or goal.get("sport") not in ("run", "tri"):
+    if goal.get("is_default"):
+        return focus.context(_config_for(goal), monday, (_run_paces() or {}).get("e_min"))
+    if goal.get("sport") not in ("run", "tri"):
         return None
     try:
         plan = _plan_for(goal)
@@ -905,7 +916,7 @@ def _ideal_sessions(quota: dict, goal_sport: str) -> list[tuple[str, str]]:
     """The canonical multiset of (kind, sport) sessions for one week."""
     from collections import Counter
     sess: list[tuple[str, str]] = []
-    long_sport = "run" if goal_sport == "run" else "bike"
+    long_sport = quota.get("long_sport") or ("run" if goal_sport == "run" else "bike")
     for _ in range(quota["long"]):
         sess.append(("long", long_sport))
     q_list = quota.get("quality_sports")
@@ -939,8 +950,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     pc = _phase_context(goal, monday)
     ph = pc["this"] if pc else None
     cfg = _config_for(goal)
-    cfg_w = (_cfg_for_week(cfg, ph["week_no"], ph["phase"], bool(ph.get("deload")), ph.get("ramp_week"))
-             if ph else _cfg_for_week(cfg))        # this week's ramp / recovery / hard sessions
+    cfg_w = _week_cfg(cfg, ph)                # this week's ramp / recovery / hard sessions
     quota = _quota_from_config(cfg_w)
     template = _layout_from_config(cfg_w, goal["sport"], not goal.get("is_default"))
     long_day = int(cfg.get("long_day", 6))
@@ -1078,7 +1088,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         for d, sess in placed:
             assign[d] = sess; hard.add(d); remaining.remove(sess)
         # hard sessions that can't be spaced become easy ones (no hard-on-hard)
-        for sess in [q for q in quals if q in remaining]:
+        for sess in [q for q in remaining if _cls(q[0]) == "quality"]:
             remaining.remove(sess)
             remaining.append(("easy" if sess[1] == "run" else "endurance", sess[1]))
 
@@ -1133,6 +1143,12 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     return result
 
 
+def _started(goal: dict[str, Any]) -> str:
+    """First day that counts: earlier ones are neither missed nor rest days."""
+    first = db.get_setting("started_on") or ""
+    return max(first, db.get_setting("focus_from") or "") if goal.get("is_default") else first
+
+
 def _goal() -> dict[str, Any]:
     today = dt.date.today()
     for ev in db.get_events():
@@ -1142,11 +1158,7 @@ def _goal() -> dict[str, Any]:
                     "target_km": ev["target_distance_km"], "config": ev.get("config"),
                     "goal_time_s": ev.get("goal_time_s"),
                     "days_left": (d - today).days, "is_default": False}
-    # default: Olympic triathlon in ~3 months
-    d = today + dt.timedelta(days=90)
-    return {"name": tr("Olympic triathlon (default)"), "date": d.isoformat(),
-            "sport": "tri", "target_km": 10.0, "days_left": 90, "is_default": True,
-            "config": None}
+    return focus.goal(db.get_setting("week_config"))
 
 
 def _recent_days(n: int = 3) -> list[dict[str, Any]]:
@@ -1340,13 +1352,10 @@ def build() -> dict[str, Any]:
     this_phase = phase_ctx["this"] if phase_ctx else None
     cfg = _config_for(goal)
     is_event = not goal.get("is_default")
-    ramp_week = this_phase.get("ramp_week") if this_phase else None
 
     def tmpl_for(ph: dict[str, Any] | None) -> dict[int, tuple]:
         """The week layout that applies in that plan week (ramp, recovery, hard sessions)."""
-        cw = (_cfg_for_week(cfg, ph["week_no"], ph["phase"], bool(ph.get("deload")), ramp_week)
-              if ph else _cfg_for_week(cfg))
-        return _layout_from_config(cw, goal["sport"], is_event)
+        return _layout_from_config(_week_cfg(cfg, ph), goal["sport"], is_event)
 
     template = tmpl_for(this_phase)
 
@@ -1387,6 +1396,8 @@ def build() -> dict[str, Any]:
     day_sum = _day_summary(9)
     rest_budget = max(1, int(cfg.get("rest_days", 1)))
     goal_sport = "run" if goal.get("sport") == "run" else "bike"
+    if not is_event and not (cfg.get("sessions") or {}).get(goal_sport):
+        goal_sport = "bike" if goal_sport == "run" else "run"
 
     def _week_days(week_monday: dt.date, ph: dict[str, Any] | None) -> list[dict[str, Any]]:
         scale = ph["scale"] if ph else 1.0
@@ -1406,7 +1417,7 @@ def build() -> dict[str, Any]:
         # (incl. today) whose only activity is recovery (yoga/mobility) — that counts
         # as the rest day. Once the weekly rest budget is used up, no further rest.
         rest_used = 0
-        started = db.get_setting("started_on") or ""      # days before the first use are neither missed nor rest days
+        started = _started(goal)
         for i in range(7):
             d = week_monday + dt.timedelta(days=i)
             if d > today:
@@ -1428,7 +1439,9 @@ def build() -> dict[str, Any]:
 
         roles: dict[str, list[str]] = {}     # per sport, in the order of the original week
         for i in [i for i in range(7) if _is_hard(adj[i])]:
-            roles.setdefault(adj[i][1], []).append("q2" if any(roles.values()) else "q1")
+            mine = roles.setdefault(adj[i][1], [])
+            second_one = mine if ph and ph.get("focus") else any(roles.values())    # a focus counts per sport
+            mine.append("q2" if second_one else "q1")
 
         def _role(wd: int, sp: str) -> str:
             """q1 or q2. A session moved by a reshuffle keeps the role of the one it
@@ -1445,6 +1458,8 @@ def build() -> dict[str, Any]:
 
         def _workout(wd: int, k: str, sp: str, role: str | None = None) -> dict[str, str] | None:
             """The concrete workout of a run/bike session on that weekday."""
+            if ph and ph.get("focus"):
+                return focus.session(ph, sp, role or _role(wd, sp), ctx.get("paces"), ctx.get("ftp")) if k == "quality" else None
             if not phase or sp not in ("run", "bike") or k not in ("quality", "long", "opener", "brick"):
                 return None
             role = role if role else k if k in ("brick", "long") else "q2" if k == "opener" else _role(wd, sp)
@@ -1505,7 +1520,7 @@ def build() -> dict[str, Any]:
                 po = overrides.get(iso) if has_ov else None
                 pk, psp, ptt = (po["kind"], po["sport"], po["title"]) if po else adj[d.weekday()][:3]
                 ptt = _planned_title(d.weekday(), pk, psp, ptt)
-                check = _soll_ist(pk, psp, ptt, r, p_long if psp == goal_sport else None)
+                check = _soll_ist(pk, psp, ptt, r, p_long if psp == ((ph or {}).get("long_sport") or goal_sport) else None)
             else:
                 if auto_ov:   # rebalanced day → rendered exactly like a planned day
                     o = overrides[iso]
@@ -1515,7 +1530,7 @@ def build() -> dict[str, Any]:
                 skipped = False
                 if past and iso < started:
                     k, inten, tt = "rest", "", tr("Rest day / mobility")
-                    detail = {"dur": "", "dist": "", "text": tr("You were not using the app yet on this day.")}
+                    detail = {"dur": "", "dist": "", "text": tr("Your plan starts after this day.")}
                 elif past and not done:
                     # nothing logged on a past day → treated as a rest day (planned
                     # rest OR a skipped training session). Keep the suggestion, but
@@ -1614,10 +1629,11 @@ def build() -> dict[str, Any]:
             today_s["note"] = tr("Yesterday was hard or long. If your legs are heavy, take it easy today.")
     warnings = _week_warnings(week, template, goal) + _feasibility(goal, cfg)
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
-    fill = _fill_from_week(week, _fill_goal_sports(goal))
+    fill = _fill_from_week(week, _fill_goal_sports(goal) if is_event else
+                           [s for s in ("run", "bike") if (cfg.get("sessions") or {}).get(s)])
     return {"goal": goal, "today": today_s, "week": week, "next_week": next_week,
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
-                _missed_hint(week, template, overrides), _big_strength_hint(week) if n_strength else None))) or None,
+                _missed_hint(week, template, overrides), _big_strength_hint(week, _started(goal)) if n_strength else None))) or None,
             "has_event": not goal.get("is_default"),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "race_prep": race_prep(goal) if 0 <= (goal.get("days_left") or 99) <= 14 else None}
@@ -1680,7 +1696,7 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     warns = []
     planned_key = sum(1 for wd in range(7) if template[wd][0] in ("quality", "long"))
     now_key = sum(1 for d in week if d["kind"] in ("quality", "long"))
-    if now_key < planned_key and week[0]["date"] >= (db.get_setting("started_on") or ""):     # not in a week that began before the first use
+    if now_key < planned_key and week[0]["date"] >= _started(goal):     # not in a week that began before the first use
         warns.append(tr("Only {now_key} of {planned_key} hard or long sessions are left in this week. “Reshuffle "
                         "rest of week” brings them back.", now_key=now_key, planned_key=planned_key))
     rest_days = sum(1 for d in week if d["kind"] == "rest")
@@ -1690,9 +1706,9 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     return warns
 
 
-def _big_strength_hint(week: list[dict[str, Any]]) -> str | None:
+def _big_strength_hint(week: list[dict[str, Any]], started: str) -> str | None:
     """Rule: one big strength session every week. Says so when none is done or still planned."""
-    if week[0]["date"] < (db.get_setting("started_on") or ""):
+    if week[0]["date"] < started:
         return None                          # the first week is not a full one
     for d in week:
         for x in (d, d["second"]):

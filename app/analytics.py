@@ -311,6 +311,7 @@ def activity_detail(activity_id: int) -> dict[str, Any]:
         "has_power_zones": any(pw_zones),
         "fastest_splits": fastest,
         "is_pr": bool(g("isPR")),
+        "gear": [x["name"] for x in db.get_gear() if activity_id in x["activities"]],
         "has_route": activity_id in db.route_ids(),
     }
 

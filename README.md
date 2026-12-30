@@ -1,8 +1,8 @@
 # Event TRAINer
 
 A local web app that reads your Garmin training data and builds a week-by-week plan
-towards a race. It adapts when life gets in the way: skip a day, swap a session or
-reshuffle the rest of the week.
+towards a race, or towards a focus of your choice when no race is coming up. It adapts when
+life gets in the way: skip a day, swap a session or reshuffle the rest of the week.
 
 Everything runs on your own computer. There is no account and no server.
 The interface speaks English and German (switch it in the settings).
@@ -14,8 +14,12 @@ The interface speaks English and German (switch it in the settings).
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
 - **Plan**: periodised plan for a run, ride or triathlon (base, build, peak, taper) with recovery weeks,
   a realistic check of your goal time and a race-day plan with splits and fuelling
+- **Training without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). Blocks of three
+  building weeks and one easier week. A session only gets harder once you have completed the last one,
+  and goes back a step if you leave it out twice
 - **Analysis**: VO₂max from Garmin with history, easy pace at the same pulse, long run stability,
-  power curve, fitness and fatigue, estimated race times, personal bests
+  power curve, fitness and fatigue, estimated race times, personal bests, kilometres of your shoes and
+  bikes (from the gear list in Garmin Connect)
 - **Map**: heat map of your routes
 - **To the watch**: sends planned runs and rides as structured workouts to your Garmin calendar, only when you click
 

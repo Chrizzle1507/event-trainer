@@ -105,6 +105,12 @@ def init_db() -> None:
         # Garmin's VO2max with one decimal; the activities only carry the rounded number
         conn.execute("""CREATE TABLE IF NOT EXISTS vo2max (
             date TEXT, sport TEXT, value REAL, PRIMARY KEY (date, sport))""")
+        # shoes, bikes and so on as entered in Garmin Connect, and which activity used what
+        conn.execute("""CREATE TABLE IF NOT EXISTS gear (
+            uuid TEXT PRIMARY KEY, type TEXT, name TEXT, model TEXT, active INTEGER,
+            since TEXT, km REAL, count INTEGER, max_km REAL)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS gear_use (
+            uuid TEXT, activity_id INTEGER, PRIMARY KEY (uuid, activity_id))""")
         # a brand new database remembers its first day: earlier days of that week are not "missed"
         if not any(conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ("settings", "activities", "events")):
             conn.execute("INSERT INTO settings (key, value) VALUES ('started_on', json_quote(date('now', 'localtime')))")
@@ -298,6 +304,28 @@ def get_vo2max(sport: str = "run") -> list[tuple[str, float]]:
     with get_conn() as conn:
         return [(r["date"], r["value"]) for r in
                 conn.execute("SELECT date, value FROM vo2max WHERE sport=? ORDER BY date", (sport,))]
+
+
+# ---------- gear ----------
+
+def set_gear(items: list[dict[str, Any]], uses: dict[str, list[int]]) -> None:
+    """Replace the list by what Garmin has now. `uses` only holds the gear that was read again."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM gear")
+        conn.executemany("INSERT INTO gear (uuid, type, name, model, active, since, km, count, max_km) "
+                         "VALUES (:uuid, :type, :name, :model, :active, :since, :km, :count, :max_km)", items)
+        for uuid, ids in uses.items():
+            conn.execute("DELETE FROM gear_use WHERE uuid=?", (uuid,))
+            conn.executemany("INSERT OR IGNORE INTO gear_use (uuid, activity_id) VALUES (?,?)", [(uuid, i) for i in ids])
+        conn.execute("DELETE FROM gear_use WHERE uuid NOT IN (SELECT uuid FROM gear)")
+
+
+def get_gear() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        items = [dict(r) for r in conn.execute("SELECT * FROM gear")]
+        for g in items:
+            g["activities"] = {r[0] for r in conn.execute("SELECT activity_id FROM gear_use WHERE uuid=?", (g["uuid"],))}
+        return items
 
 
 # ---------- plan overrides (edited day plans) ----------

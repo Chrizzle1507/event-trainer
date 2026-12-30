@@ -291,6 +291,7 @@ function renderWeek() {
 // phase, week number, recovery week / extra run
 function phaseLine(ph) {
   if (!ph) return "";
+  if (ph.focus) return `<p class="muted week-sub">${ph.block ? T`${ph.name}, week ${ph.week_no} of ${ph.total}` + (ph.deload ? T`. Easier week` : "") : ph.name}</p>${ph.why.map(w => `<p class="muted week-why">${w}</p>`).join("")}`;
   return `<p class="muted week-sub">${T`${ph.phase}, week ${ph.week_no} of ${ph.total}`}${ph.deload ? T`. Recovery week` : ""}${ph.ramp_start ? T`. ${ph.runs} runs from now on` : ""}</p>`;
 }
 function dayCard(d) {
@@ -511,12 +512,23 @@ async function loadAnalyse() {
   if (view === "overview") return renderOverview(await api("/api/overview"));
   try { await needChart(); } catch (e) { toast(e.message); return; }
   const get = (...urls) => Promise.all(urls.map(u => api(u)));
-  if (view === "run") { const [r] = await get("/api/run-analysis"); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
-  else if (view === "bike") { const [b, c] = await get("/api/bike", "/api/power-curve"); renderBike(b); renderCurve(c); }
+  if (view === "run") { const [r, g] = await get("/api/run-analysis", "/api/gear"); renderGear("#shoeBox", g.filter(x => x.type === "shoes")); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
+  else if (view === "bike") { const [b, c, g] = await get("/api/bike", "/api/power-curve", "/api/gear"); renderGear("#bikeGearBox", g.filter(x => x.type === "bike")); renderBike(b); renderCurve(c); }
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
     renderFormChart(f); renderZones(ins.zones); renderVolume(vol);
   } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
+}
+// shoes and bikes as entered in Garmin Connect; without any the panel stays away
+function renderGear(box, list) {
+  $(box).parentElement.classList.toggle("hidden", !list.length);
+  $(box).innerHTML = `<div class="rows">${list.map(g => {
+    const about = [g.model ? esc(g.model) : "", g.type === "shoes" ? T`${g.count} runs` : T`${g.count} rides`, g.last ? T`last used ${fmtDate(g.last)}` : "", g.pace ? T`average ${g.pace} /km` : ""].filter(Boolean).join(", ");
+    const left = !g.active ? T`Retired` : !g.max_km ? "" : g.left_km <= 0 ? T`Over your limit of ${num(g.max_km)} km`
+      : T`${g.left_km} km left` + (g.weeks_left ? T`, about ${g.weeks_left} weeks` : "");
+    return `<div class="row gear ${g.active ? "" : "past"}"><span class="grow"><b>${esc(g.name)}</b><br><span class="muted">${about}</span></span>
+      <span class="gear-km"><b>${num(Math.round(g.km))}${g.max_km ? T` <small>of ${num(g.max_km)} km</small>` : " <small>km</small>"}</b>
+        ${g.max_km ? `<i><u class="${g.active && g.pct >= 90 ? "warn" : ""}" style="width:${Math.min(100, g.pct)}%"></u></i>` : ""}${left ? `<span class="muted">${left}</span>` : ""}</span></div>`; }).join("")}</div>`;
 }
 function showAna(v) { openPage($(`#anaView [data-v=${v}]`).pathname); scrollTo({ top: 0 }); }
 const DIR = { up: T`better`, down: T`worse`, flat: T`unchanged` };
@@ -881,7 +893,7 @@ async function openDetail(id) {
   };
   const chart = (cid, t) => `<div class="chart-cap">${t}</div><div class="chart-box"><canvas id="${cid}"></canvas></div>`;
   const splits = Object.entries(d.fastest_splits);
-  $("#detailContent").innerHTML = `<div class="muted">${[fmtDate(d.date), TYPE_LABEL[d.sub_type] || SPORT_LABEL[d.sport], d.location].filter(Boolean).map(esc).join(", ")}${d.is_pr ? T`, personal best` : ""}</div>
+  $("#detailContent").innerHTML = `<div class="muted">${[fmtDate(d.date), TYPE_LABEL[d.sub_type] || SPORT_LABEL[d.sport], d.location, ...d.gear].filter(Boolean).map(esc).join(", ")}${d.is_pr ? T`, personal best` : ""}</div>
     <h2>${esc(d.name || SPORT_LABEL[d.sport])}</h2>
     <div class="detail-big">${big}</div><div id="detailLegs"></div>
     <div id="detailSeries" class="${d.distance_km ? "waiting" : ""}">${d.distance_km ? `<h3>${T`Over time`}</h3><p class="muted" role="status">${T`Loading the curves from Garmin …`}</p>` : ""}</div>
@@ -964,6 +976,16 @@ $("#importBtn").onclick = async () => { const msg = $("#importMsg"); msg.classNa
   } catch (err) { msg.className = "msg err"; msg.textContent = err.message; } };
 
 // ---------- ideal-week config editor ----------
+const FOCUS = {
+  fit: [T`All-round fitness`, T`One hard run and one hard ride a week, and the long session changes between the two.`],
+  ftp: [T`Raise bike FTP`, T`Two hard rides a week, running stays easy. With three or more rides there is also a long one.`],
+  run: [T`Run faster`, T`Threshold and intervals take turns, plus a long run. From four runs a week both come in the same week. Cycling stays easy.`],
+};
+function focusText(cfg) {
+  const s = cfg.sessions || {}, f = cfg.focus || "fit", none = (f === "ftp" && !s.bike) || (f === "run" && !s.run);
+  return (none ? `<span class="cap-warn">${f === "ftp" ? T`This focus needs at least one ride a week.` : T`This focus needs at least one run a week.`}</span>` : FOCUS[f][1])
+    + " " + T`Three weeks build up, the fourth is easier. A session only gets harder once you have completed the last one.`;
+}
 // opts.event → show the run ramp; opts.weeks → plan weeks for the "from week" picker
 function cfgEditorHTML(cfg, opts = {}) {
   const row = (k, label, min, max, val) => `<label class="cfg-row">${label}: <b>${val}</b>
@@ -971,7 +993,8 @@ function cfgEditorHTML(cfg, opts = {}) {
       oninput="this.parentElement.querySelector('b').textContent=this.value; cfgCapacity(this)"></label>`;
   const s = cfg.sessions || {};
   const ld = +(cfg.long_day ?? 6);
-  let html = row("hours", T`Hours per week`, 3, 20, cfg.weekly_hours ?? 8)
+  let html = (opts.focus ? `<label class="cfg-row cfg-focus">${T`Focus`}<select data-cfg="focus" onchange="cfgCapacity(this)">${Object.entries(FOCUS).map(([k, f]) =>
+      `<option value="${k}" ${k === (cfg.focus || "fit") ? "selected" : ""}>${f[0]}</option>`).join("")}</select></label>` : "") + row("hours", T`Hours per week`, 3, 20, cfg.weekly_hours ?? 8)
     + row("run", T`Runs`, 0, 6, s.run ?? 2)
     + row("bike", T`Cycling`, 0, 6, s.bike ?? 2)
     + row("swim", T`Swimming`, 0, 4, s.swim ?? 1)
@@ -992,7 +1015,7 @@ function cfgEditorHTML(cfg, opts = {}) {
           ${(opts.weeks || []).map(w => opt(w.week, T`Week ${w.week} · ${fmtDateShort(w.date)} · ${w.phase}${w.deload ? T` · recovery` : ""}`)).join("")}</select></label>`;
   }
   return html + `<div class="cfg-cap" data-cap>${capacityText(cfg, opts.event)}</div>
-    <div class="cfg-note muted">${T`Each week the plan has one hard run and, if you cycle, one hard session on the trainer. In recovery weeks the hard run is left out. Strength once a week means one big session of at least 45 min on its own day. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
+    <div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`Each week the plan has one hard run and, if you cycle, one hard session on the trainer. In recovery weeks the hard run is left out. Strength once a week means one big session of at least 45 min on its own day. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
 }
 // what fits into the week — and what silently falls off if it doesn't
 function capacityText(cfg, isEvent) {
@@ -1017,25 +1040,27 @@ function cfgCapacity(el) {
   if (!box) return;
   const c = readCfg(box), cap = box.querySelector("[data-cap]");
   if (cap) cap.innerHTML = capacityText(c, !!box.querySelector('[data-cfg="ramp_to"]'));
+  if (c.focus) box.querySelector("[data-note]").innerHTML = focusText(c);
 }
 function readCfg(container) {
   const g = k => { const el = container.querySelector(`[data-cfg="${k}"]`); return el ? el.value : null; };
   const cfg = { sessions: { run: +g("run"), bike: +g("bike"), swim: +g("swim"), strength: +g("strength") },
                 long: 1, weekly_hours: +g("hours"), rest_days: +g("rest"), long_day: +(g("long_day") || 6) };
+  if (g("focus")) cfg.focus = g("focus");
   const to = +(g("ramp_to") || 0);
   if (to > cfg.sessions.run) { cfg.run_ramp_to = to; cfg.run_ramp_from = g("ramp_from") || "build"; }
   return cfg;
 }
 async function initConfigEditors() {
   const cfg = await api("/api/week-config");
-  $("#weekCfgEditor").innerHTML = cfgEditorHTML(cfg);
+  $("#weekCfgEditor").innerHTML = cfgEditorHTML(cfg, { focus: true });
   $("#eventCfgEditor").innerHTML = cfgEditorHTML(cfg, { event: true });
 }
 $("#saveWeekCfg").onclick = async () => {
   const msg = $("#weekCfgMsg");
   await api("/api/week-config", { method: "POST", body: JSON.stringify(readCfg($("#weekCfgEditor"))) });
   msg.className = "msg inline ok"; msg.textContent = T`Saved.`;
-  loadDashboard();
+  loadDashboard(); loadEvents();
 };
 function setDistFromPreset(sel) {
   const v = $(sel).value;
@@ -1069,7 +1094,7 @@ $("#eventForm").onsubmit = async e => {
 };
 async function loadEvents(showId) {
   const evs = await api("/api/events"), list = $("#eventList");
-  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">${T`No event yet.`}</p>`; $("#planView").innerHTML = ""; $("#newEvent").open = true; return; }
+  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">${T`No event yet.`}</p>`; $("#weekFold").open = true; return showFocus(); }
   const today = new Date();
   list.innerHTML = evs.map(ev => { const days = Math.ceil((new Date(ev.date) - today) / 864e5);
     return `<div class="row">${sportIcon(ev.sport === "tri" ? "multi" : ev.sport)}<span class="grow"><b>${esc(ev.name)}</b><br><span class="muted">${fmtDate(ev.date)}, ${days >= 0 ? T`in ${days} days` : T`over`}</span></span>
@@ -1077,7 +1102,23 @@ async function loadEvents(showId) {
   // show the requested event's plan (e.g. just created), else the nearest upcoming
   const target = (showId && evs.find(e => e.id === showId))
     || evs.filter(e => new Date(e.date) >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
-  if (target) await showPlan(target.id); else $("#planView").innerHTML = "";
+  if (target) await showPlan(target.id); else await showFocus();
+}
+// without an event the plan page shows the block of the chosen focus
+async function showFocus() {
+  const seq = ++planReqSeq, o = await api("/api/focus");
+  if (seq !== planReqSeq) return;
+  const now = o.weeks.find(w => w.current), bare = t => t.replace(/^(Rad|Bike) – /, "");
+  $("#planView").innerHTML = `<div class="plan-top"><div><h1>${o.name}</h1>
+      <p class="meta">${o.after ? T`Easy after ${esc(o.after)}. The first block starts on ${fmtDateShort(o.start)}` : T`Block ${o.block}, week ${now?.no || 1} of ${o.weeks.length}`}</p></div></div>
+    <div class="panel"><div class="rows">${o.weeks.map(w => `<div class="row focus-week ${w.past ? "past" : ""}">
+      <span class="focus-w"><b>${T`Week ${w.no}`}</b><span class="muted">${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}${w.easy ? `, ${T`easier`}` : ""}</span></span>
+      <span class="grow">${w.keys.map(k => `<span class="focus-s">${sportIcon(k.sport, "quality")}<span>${cap(bare(k.title))} <b>${k.step}</b></span>${k.result === "done" ? ic("check") : ""}</span>`).join("")}
+        ${w.long ? `<span class="focus-s">${sportIcon(w.long.sport, "long")}<span>${w.long.sport === "run" ? T`Long run` : T`Long bike ride`} <b>${w.long.km} km</b></span></span>` : ""}</span></div>`).join("")}</div>
+      <p class="muted">${T`Easy sessions, swimming and strength come on top. The coming weeks assume that you complete the hard sessions before.`}</p></div>
+    ${o.progress.length ? `<div class="panel"><h3>${T`Is it working?`}</h3><table><thead><tr><th></th><th class="num">${T`Now`}</th><th class="num">${T`Before`}</th></tr></thead><tbody>${o.progress.map(p =>
+      `<tr><td>${p.label}</td><td class="num delta ${p.good === true ? "good" : p.good === false ? "bad" : ""}"><b>${p.now}</b></td><td class="num">${p.before}</td></tr>`).join("")}</tbody></table>
+      <p class="muted">${T`The last weeks compared with the weeks before.`}</p></div>` : ""}`;
 }
 // second click confirms: a plan with all its settings is gone after this
 async function delEvent(id, btn) {

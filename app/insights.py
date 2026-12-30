@@ -341,6 +341,29 @@ def _minutes(text: str) -> float:
 HARD = {"LACTATE_THRESHOLD", "VO2MAX", "ANAEROBIC_CAPACITY", "SPEED"}
 
 
+def gear() -> list[dict[str, Any]]:
+    """Shoes and bikes: how far, how much is left and what they are used for."""
+    today, out = dt.date.today(), []
+    acts = {a["id"]: a for a in db.get_activities() if a.get("start_time")}
+    recent = (today - dt.timedelta(weeks=8)).isoformat()
+    for g in db.get_gear():
+        mine = sorted((acts[i] for i in g.pop("activities") if i in acts), key=lambda a: a["start_time"])
+        km = lambda xs: sum(a.get("distance_m") or 0 for a in xs) / 1000
+        week = km([a for a in mine if a["start_time"][:10] >= recent]) / 8
+        half = [a for a in mine if a["start_time"][:10] >= (today - dt.timedelta(days=182)).isoformat()]
+        runs = [a for a in half if a["sport"] == "run" and (a.get("distance_m") or 0) > 1000 and a.get("duration_s")]
+        limit = g["max_km"] if g["type"] == "shoes" else None        # Garmin puts a meaningless limit on bikes
+        left = limit - g["km"] if limit else None
+        out.append({**{k: g[k] for k in ("type", "name", "model", "active", "km", "count", "since")}, "max_km": limit,
+                    "left_km": round(left) if left is not None else None, "week_km": round(week, 1),
+                    "weeks_left": round(left / week) if left and left > 0 and week >= 1 else None,
+                    "pct": round(g["km"] / limit * 100) if limit else None,
+                    "last": mine[-1]["start_time"][:10] if mine else None,
+                    "pace": _pace(sum(a["duration_s"] for a in runs) / km(runs)) if runs else None,
+                    "avg_km": round(km(half) / len(half), 1) if half else None})
+    return sorted(out, key=lambda g: (not g["active"], -(g["week_km"]), -g["km"]))
+
+
 def hardness(a: dict[str, Any], hr_max: float) -> int:
     """1 easy, 2 moderate, 3 hard. Taken from the main effect Garmin gives a session, because that does not
     depend on the heart rate zones, which are often set wrong. Long runs count as moderate, as in the plan."""
