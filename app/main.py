@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, coach, db, focus, garmin_sync, i18n, nights, outlook, suggestions
+from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
 
@@ -511,6 +511,25 @@ def workout_push(body: WorkoutPushIn) -> dict[str, Any]:
         return garmin_sync.push_workout(day, body.date, suggestions._run_paces(suggestions._goal()), analytics.estimate_ftp())
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=why(e))
+
+
+@app.get("/api/indoor")
+def indoor_there() -> dict[str, bool]:
+    return {"running": indoor.running()}
+
+
+@app.post("/api/workout/indoor")
+@spoken
+def workout_indoor(body: WorkoutPushIn) -> dict[str, Any]:
+    data = suggestions.build()
+    day = next((d for d in (data.get("week", []) + data.get("next_week", [])) if d.get("date") == body.date), None)
+    ride = day and indoor.ride(day)
+    if not ride:
+        raise HTTPException(status_code=404, detail=tr("There is no open bike session on this day."))
+    try:
+        return indoor.send(i18n.localize(ride, language()), body.date)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 class WeekPushIn(BaseModel):

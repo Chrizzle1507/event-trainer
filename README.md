@@ -30,6 +30,8 @@ The interface speaks English and German (switch it in the settings).
 - **Map**: heat map of your routes
 - **To the watch**: sends runs and rides to your Garmin calendar when you click, every step with a length
   and a target pace or power
+- **To the indoor trainer** (optional): while Indoor TRAINer, a separate program that steers a smart trainer, runs on the
+  same computer, bike sessions get a button that sends them there
 
 | Plan | Analysis |
 | --- | --- |
@@ -206,6 +208,7 @@ app/
   nights.py        optional: sleep, resting heart rate and HRV
   insights.py      analysis pages and the graphics on the start page
   garmin_sync.py   Garmin sign-in, sync and sending workouts
+  indoor.py        hands bike sessions to Indoor TRAINer, if it runs
   fit_import.py    CSV and FIT import
   i18n.py          languages, translations in locales/
   db.py            SQLite storage

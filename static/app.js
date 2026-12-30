@@ -186,6 +186,27 @@ $("#dashPeriod").onchange = e => { dashWeeks = +e.target.value; loadDashboard();
 let lastSuggest = null, lastAnchorDate = null;
 const PUSHABLE = ["easy", "recovery", "endurance", "long", "quality", "opener"];
 const canPush = d => d && !d.done && (d.sport === "run" || d.sport === "bike") && PUSHABLE.includes(d.kind);
+// Indoor TRAINer is a separate program. The button is only there while it runs on this computer
+let indoor = false;
+const ridesIndoor = s => s && !s.done && !s.skipped && s.sport === "bike" && ["easy", "endurance", "recovery", "long", "quality", "opener"].includes(s.kind);
+const indoorButton = (d, msgId, cls) => indoor && d && !d.past && (ridesIndoor(d) || ridesIndoor(d.second)) ? `<button class="${cls}" onclick="sendIndoor('${d.date}', this, '${msgId}')">${ic("bike")}${T`Send to Indoor TRAINer`}</button>` : "";
+async function lookForIndoor() {
+  const there = (await api("/api/indoor").catch(() => ({}))).running === true;
+  if (there === indoor) return;
+  indoor = there;
+  if (lastSuggest) renderToday(lastSuggest);
+}
+addEventListener("focus", lookForIndoor);
+async function sendIndoor(date, btn, msgId) {
+  const msg = $("#" + msgId);
+  btn.disabled = true; msg.className = "msg"; msg.textContent = T`Sending …`;
+  try {
+    const r = await api("/api/workout/indoor", { method: "POST", body: JSON.stringify({ date }) }), a = document.createElement("a");
+    a.href = r.url; a.target = "indoor"; a.textContent = T`Open Indoor TRAINer`;
+    msg.className = "msg ok"; msg.replaceChildren(T`“${r.name}” is ready in Indoor TRAINer.` + " ", a);
+  } catch (e) { msg.className = "msg err"; msg.textContent = e.message; }
+  finally { btn.disabled = false; }
+}
 function renderSuggest(s) {
   if (!s) return;
   lastSuggest = s;
@@ -258,7 +279,7 @@ function renderToday(s) {
       ${det.text ? `<p class="today-text">${cap(det.text)}</p>` : ""}${exercises(det)}
       ${t.second ? `<p class="today-second">${t.second.done ? ic("check") : sportIcon(t.second.sport, t.second.kind)}<span>${t.done && !t.second.done ? T`Still open` : T`Plus`}: <b>${esc(shortTitle(t.second))}</b>${t.second.detail.dur ? `, ${t.second.detail.dur}` : ""}</span></p>${t.second.detail.exercises ? `<details class="today-ex"><summary>${T`Exercises`}</summary><p>${t.second.detail.text}</p>${exercises(t.second.detail)}</details>` : ""}` : ""}
       ${t.note ? `<p class="today-note">${t.note}</p>` : ""}
-      <div class="today-actions">${act}<button class="ghost" onclick="openDayEditor('${t.date}')">${T`Change`}</button></div>
+      <div class="today-actions">${act}${indoorButton(t, "todayMsg", "ghost")}<button class="ghost" onclick="openDayEditor('${t.date}')">${T`Change`}</button></div>
       <div id="todayMsg" class="msg"></div>
     </div>
     ${g && !g.is_default && g.days_left ? `<div class="countdown"><b>${g.days_left}</b><span>${T`days until ${esc(g.name)}`}</span></div>` : ""}`;
@@ -364,7 +385,8 @@ function openDayEditor(date) {
     html += `<p class="day-now">${facts ? `<b>${facts}</b><br>` : ""}${cap(det.text || "")}</p>${exercises(det)}`;
     if (d.check) html += `<p class="day-now muted">${esc(d.check.text)}</p>`;
   }
-  if (canPush(d)) html += `<button class="wide-btn to-watch" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button><div id="pushMsg" class="msg"></div>`;
+  if (canPush(d)) html += `<button class="wide-btn to-watch" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button>`;
+  html += `${indoorButton(d, "pushMsg", "ghost wide-btn")}<div id="pushMsg" class="msg"></div>`;
   if (d && !d.past && !d.done && d.kind !== "rest" && d.sport !== "strength") {
     html += `<h3>${T`Duration`}</h3><div class="scale-row">
         <button class="ghost" onclick='shortenTo("${date}",40)'>${T`under 45 min`}</button>
@@ -1425,6 +1447,7 @@ function renderFill(f) {
 (async function init() {
   showNightSwitch(0); api("/api/nights").then(d => showNightSwitch(d.stored)).catch(() => {});
   if (location.pathname !== "/") openPage(location.pathname, false);
+  lookForIndoor();
   await loadDashboard(); parallax(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once
   (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });
