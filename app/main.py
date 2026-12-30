@@ -513,11 +513,6 @@ def workout_push(body: WorkoutPushIn) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=why(e))
 
 
-@app.get("/api/indoor")
-def indoor_there() -> dict[str, bool]:
-    return {"running": indoor.running()}
-
-
 @app.post("/api/workout/indoor")
 @spoken
 def workout_indoor(body: WorkoutPushIn) -> dict[str, Any]:
@@ -529,7 +524,7 @@ def workout_indoor(body: WorkoutPushIn) -> dict[str, Any]:
     try:
         return indoor.send(i18n.localize(ride, language()), body.date)
     except RuntimeError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=why(e))
 
 
 class WeekPushIn(BaseModel):

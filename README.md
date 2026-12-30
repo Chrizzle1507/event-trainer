@@ -30,8 +30,8 @@ The interface speaks English and German (switch it in the settings).
 - **Map**: heat map of your routes
 - **To the watch**: sends runs and rides to your Garmin calendar when you click, every step with a length
   and a target pace or power
-- **To the indoor trainer** (optional): while Indoor TRAINer, a separate program that steers a smart trainer, runs on the
-  same computer, bike sessions get a button that sends them there
+- **To the indoor trainer** (optional): a button sends bike sessions to Indoor TRAINer, a separate program that steers a
+  smart trainer. If it does not run on the same computer, the button says so
 
 | Plan | Analysis |
 | --- | --- |

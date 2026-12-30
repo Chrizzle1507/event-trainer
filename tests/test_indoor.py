@@ -15,9 +15,6 @@ class Fake(BaseHTTPRequestHandler):
     got: list = []
     answer = 200
 
-    def do_GET(self) -> None:
-        self.reply(200, {"app": "indoor-trainer"})
-
     def do_POST(self) -> None:
         Fake.got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         self.reply(Fake.answer, {"id": "x", "url": "http://127.0.0.1:1/"})
@@ -51,13 +48,15 @@ class Indoor(Case):
         self.event(90, 8, "bike", cfg=config(run=1, bike=3))
         plan = suggestions.build()
         day = next(d for d in plan["week"] + plan["next_week"] if indoor.ride(d) and d["kind"] == "quality")
-        self.assertTrue(main.indoor_there()["running"])
         r = main.workout_indoor(main.WorkoutPushIn(date=day["date"]))
         self.assertTrue(r["url"])
         sent = Fake.got[0]
         self.assertEqual((sent["date"], sent["sport"], sent["kind"]), (day["date"], "bike", "quality"))
         self.assertTrue(sent["detail"]["blocks"])
         self.assertEqual(sent["title"], i18n.localize(day["title"], "de"))
+        with patch.object(indoor, "URL", "http://127.0.0.1:9"), self.assertRaises(main.HTTPException) as e:
+            main.workout_indoor(main.WorkoutPushIn(date=day["date"]))
+        self.assertIn("nicht installiert", i18n.localize(e.exception.detail, "de"))         # the reason arrives in the reader's language
 
     def test_which_session(self) -> None:
         bike, run = {"sport": "bike", "kind": "easy"}, {"sport": "run", "kind": "easy"}
@@ -74,8 +73,7 @@ class Indoor(Case):
         with self.assertRaisesRegex(RuntimeError, "steps"):
             indoor.send(session, "2027-03-01")
         with patch.object(indoor, "URL", "http://127.0.0.1:9"):
-            self.assertFalse(indoor.running())
-            with self.assertRaisesRegex(RuntimeError, "Start it"):
+            with self.assertRaisesRegex(RuntimeError, "Start it.*not installed"):
                 indoor.send(session, "2027-03-01")
 
 

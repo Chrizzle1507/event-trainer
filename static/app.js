@@ -186,17 +186,9 @@ $("#dashPeriod").onchange = e => { dashWeeks = +e.target.value; loadDashboard();
 let lastSuggest = null, lastAnchorDate = null;
 const PUSHABLE = ["easy", "recovery", "endurance", "long", "quality", "opener"];
 const canPush = d => d && !d.done && (d.sport === "run" || d.sport === "bike") && PUSHABLE.includes(d.kind);
-// Indoor TRAINer is a separate program. The button is only there while it runs on this computer
-let indoor = false;
+// Indoor TRAINer is a separate program. If it does not run on this computer, the click says so
 const ridesIndoor = s => s && !s.done && !s.skipped && s.sport === "bike" && ["easy", "endurance", "recovery", "long", "quality", "opener"].includes(s.kind);
-const indoorButton = (d, msgId, cls) => indoor && d && !d.past && (ridesIndoor(d) || ridesIndoor(d.second)) ? `<button class="${cls}" onclick="sendIndoor('${d.date}', this, '${msgId}')">${ic("bike")}${T`Send to Indoor TRAINer`}</button>` : "";
-async function lookForIndoor() {
-  const there = (await api("/api/indoor").catch(() => ({}))).running === true;
-  if (there === indoor) return;
-  indoor = there;
-  if (lastSuggest) renderToday(lastSuggest);
-}
-addEventListener("focus", lookForIndoor);
+const indoorButton = (d, msgId, cls) => d && !d.past && (ridesIndoor(d) || ridesIndoor(d.second)) ? `<button class="${cls}" onclick="sendIndoor('${d.date}', this, '${msgId}')">${ic("bike")}${T`Send to Indoor TRAINer`}</button>` : "";
 async function sendIndoor(date, btn, msgId) {
   const msg = $("#" + msgId);
   btn.disabled = true; msg.className = "msg"; msg.textContent = T`Sending …`;
@@ -1447,7 +1439,6 @@ function renderFill(f) {
 (async function init() {
   showNightSwitch(0); api("/api/nights").then(d => showNightSwitch(d.stored)).catch(() => {});
   if (location.pathname !== "/") openPage(location.pathname, false);
-  lookForIndoor();
   await loadDashboard(); parallax(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once
   (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });
