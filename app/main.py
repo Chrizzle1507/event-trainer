@@ -601,7 +601,7 @@ def events() -> list[dict[str, Any]]:
 def _check(body: EventIn) -> dict[str, Any]:
     """Refuses typing errors and completes the setup of a new plan."""
     profile = (body.config or {}).get("profile") or {}
-    if wrong := outlook.refuse(body.sport, body.target_distance_km, body.date, body.goal_time_s, profile.get("legs")):
+    if wrong := outlook.refuse(body.sport, body.target_distance_km, body.date, body.goal_time_s, profile.get("legs")) or outlook.doubt(profile):
         raise HTTPException(status_code=400, detail=i18n.localize(wrong, language()))
     return outlook.setup(body.sport, body.target_distance_km, body.goal_time_s, body.config)
 

@@ -454,7 +454,9 @@
   "The app cannot judge {goal} yet, because it does not know how fast you are. Enter a race or a fast run you remember, or run 5 km as fast as you can in the first weeks.": "Die App kann {goal} noch nicht beurteilen, weil sie nicht weiß, wie schnell du bist. Trag ein Rennen oder einen schnellen Lauf ein, an den du dich erinnerst, oder lauf in den ersten Wochen einmal 5 km so schnell du kannst.",
   "Your longest day has {n} min. That is not enough to prepare for {race}, the longest {part} before it would only be {far}. Free one longer day a week or choose a shorter distance.": "Dein längster Tag hat {n} min. Das reicht nicht, um dich auf {race} vorzubereiten, deine längste Einheit davor wäre nur {far} ({part}). Plane einen längeren Tag pro Woche ein oder wähle eine kürzere Distanz.",
   "{sport} hardly fits into the minutes you entered, and a triathlon needs all three parts. Take out sessions of another sport or free more time.": "{sport} passt kaum in die Minuten, die du angegeben hast, und ein Triathlon braucht alle drei Teile. Nimm Einheiten einer anderen Sportart heraus oder plane mehr Zeit ein.",
-  "Race day. Start at about {a}/km, that is what your training shows, and speed up at the end if you can.": "Renntag. Lauf etwa mit {a}/km los, das zeigt dein Training, und werde am Ende schneller, wenn es geht."
+  "Race day. Start at about {a}/km, that is what your training shows, and speed up at the end if you can.": "Renntag. Lauf etwa mit {a}/km los, das zeigt dein Training, und werde am Ende schneller, wenn es geht.",
+  "{time} for {km} km cannot be right. Please check your race result, the format is h:mm:ss.": "{time} für {km} km kann nicht stimmen. Bitte prüfe dein Rennergebnis, das Format ist h:mm:ss.",
+  "{time} for {km} km does not fit your recorded runs. They point to about {best}, and your longest run of the last year has {long} km. The plan goes by the recordings, so leave this field empty. If the race is missing in the app, load the period with it in the settings first.": "{time} für {km} km passt nicht zu deinen aufgezeichneten Läufen. Sie deuten auf etwa {best}, und dein längster Lauf im letzten Jahr hatte {long} km. Der Plan richtet sich nach den Aufzeichnungen, lass das Feld also leer. Falls das Rennen in der App fehlt, lade zuerst in den Einstellungen den Zeitraum dazu."
  },
  "ui": {
   " <small>of {0} km</small>": " <small>von {0} km</small>",
@@ -571,7 +573,7 @@
   "Confirm code": "Code bestätigen",
   "Confirmation code": "Bestätigungscode",
   "Connect": "Verbinden",
-  "Connect Garmin": "Mit Garmin verbinden",
+  "Connect Garmin": "Garmin verbinden",
   "Connect Garmin or import a file, then the plan adapts to your training.": "Verbinde Garmin oder importiere eine Datei, dann richtet sich der Plan nach deinem Training.",
   "Connected.": "Verbunden.",
   "Connected. You can sync now, at the top right.": "Verbunden. Oben rechts kannst du jetzt synchronisieren.",
@@ -910,9 +912,7 @@
   "Times per week": "Mal pro Woche",
   "Per week in {0}": "Pro Woche in {0}",
   "Longest in {0}": "Längste Einheit in {0}",
-  "Your runs so far point to about {0} over 10 km. A better race result can be entered here.": "Deine Läufe deuten bisher auf etwa {0} über 10 km. Ein besseres Rennergebnis kannst du hier eintragen.",
   "Where do you stand?": "Wo stehst du?",
-  "This is your average of the last six weeks from the recorded sessions. Change what is not right.": "Das ist dein Durchschnitt der letzten sechs Wochen aus den aufgezeichneten Einheiten. Ändere, was nicht stimmt.",
   "No training is recorded yet, so tell the app what you did in the last six weeks. An estimate is enough.": "Es ist noch kein Training aufgezeichnet. Trag ein, was du in den letzten sechs Wochen gemacht hast, eine Schätzung reicht.",
   "How long can you run without walking?": "Wie lange kannst du ohne Gehpause laufen?",
   "Hardly at all": "Kaum",
@@ -947,6 +947,14 @@
   "Please enter times as h:mm:ss, for example 1:45:00.": "Bitte gib Zeiten als h:mm:ss ein, zum Beispiel 1:45:00.",
   "Please keep at least one day free for training.": "Bitte lass mindestens einen Tag für Training frei.",
   "Plan for an event": "Plan für ein Event",
-  "Race day": "Renntag"
+  "Race day": "Renntag",
+  "per week": "pro Woche",
+  "trained per week": "Training pro Woche",
+  "longest session": "längste Einheit",
+  "Your runs so far point to about {0} over 10 km. Only enter a race here that was not recorded. It has to fit your runs.": "Deine Läufe deuten bisher auf etwa {0} über 10 km. Trag hier nur ein Rennen ein, das nicht aufgezeichnet wurde. Es muss zu deinen Läufen passen.",
+  "This is the average of the last six weeks, read from your recordings. It cannot be changed, because the plan is built on what you really train. Is something missing? Load an older period in the settings first.": "Das ist der Durchschnitt der letzten sechs Wochen aus deinen Aufzeichnungen. Er lässt sich nicht ändern, weil der Plan auf dem aufbaut, was du wirklich trainierst. Fehlt etwas? Dann lade zuerst in den Einstellungen einen älteren Zeitraum.",
+  "The app reads your level from your recordings wherever it can. There are too few of them for {0}, so please tell the app what you did in the last six weeks.": "Die App liest deinen Stand aus den Aufzeichnungen, wo es geht. Zu wenige gibt es für: {0}. Trag dort bitte ein, was du in den letzten sechs Wochen gemacht hast.",
+  "There are too few recordings to read your level from them. Please tell the app what you did in the last six weeks.": "Es gibt noch zu wenige Aufzeichnungen, um deinen Stand daraus zu lesen. Trag bitte ein, was du in den letzten sechs Wochen gemacht hast.",
+  "The plan gets much better with your real data. Connect Garmin first, then the app reads your level by itself.": "Mit deinen echten Daten wird der Plan deutlich besser. Verbinde zuerst Garmin, dann liest die App deinen Stand selbst aus."
  }
 }

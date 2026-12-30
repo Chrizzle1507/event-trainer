@@ -9,6 +9,13 @@ if not exist .venv\Scripts\python.exe (
     exit /b 1
   )
 )
+.venv\Scripts\python.exe -c "import sys; sys.exit(sys.version_info < (3, 12))"
+if errorlevel 1 (
+  echo Python 3.12 or newer is needed. Install it from https://www.python.org and try again.
+  rmdir /s /q .venv
+  pause
+  exit /b 1
+)
 .venv\Scripts\python.exe -c "import garminconnect, uvicorn, fastapi" 2>nul || .venv\Scripts\python.exe -m pip install -r requirements.txt
 if errorlevel 1 (
   echo The packages could not be installed, see the message above.

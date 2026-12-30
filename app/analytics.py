@@ -621,23 +621,23 @@ def _latest_vo2() -> float | None:
     return points[-1][1] if points else None
 
 
+def _oxygen(meters: float, t_min: float) -> float:
+    """The VDOT that is needed to run this far in this time (Daniels & Gilbert)."""
+    v = meters / t_min                                           # m/min
+    vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v
+    return vo2 / (0.8 + 0.1894393 * math.exp(-0.012778 * t_min) + 0.2989558 * math.exp(-0.1932605 * t_min))
+
+
 def vdot_race_time(vdot: float, dist_km: float) -> float:
     """Race time (s) that a given VO2max/VDOT supports over dist_km — Daniels &
     Gilbert: oxygen cost of running vs. the fraction of VO2max sustainable for
     the race duration. Solved by bisection on the duration. This is the ENGINE's
     potential; it ignores endurance, so it's a ceiling for long races."""
     d = dist_km * 1000.0
-
-    def ratio(t_min: float) -> float:
-        v = d / t_min                                            # m/min
-        vo2 = -4.60 + 0.182258 * v + 0.000104 * v * v
-        pct = 0.8 + 0.1894393 * math.exp(-0.012778 * t_min) + 0.2989558 * math.exp(-0.1932605 * t_min)
-        return vo2 / pct
-
     lo, hi = d / 600.0, d / 80.0                                 # 36 km/h … 4.8 km/h
     for _ in range(60):
         mid = (lo + hi) / 2
-        if ratio(mid) > vdot:
+        if _oxygen(d, mid) > vdot:
             lo = mid                                             # still too fast → longer
         else:
             hi = mid
@@ -646,14 +646,7 @@ def vdot_race_time(vdot: float, dist_km: float) -> float:
 
 def vdot_for_time(time_s: float, dist_km: float) -> float:
     """Inverse of vdot_race_time: the VO2max a race time requires."""
-    lo, hi = 20.0, 90.0
-    for _ in range(50):
-        mid = (lo + hi) / 2
-        if vdot_race_time(mid, dist_km) > time_s:
-            lo = mid                                             # too slow → needs more engine
-        else:
-            hi = mid
-    return round((lo + hi) / 2, 1)
+    return round(min(90.0, max(20.0, _oxygen(dist_km * 1000, time_s / 60))), 1)
 
 
 def vo2max_info() -> dict[str, Any] | None:

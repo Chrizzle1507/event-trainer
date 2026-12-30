@@ -6,7 +6,7 @@ import unittest
 
 from tests.base import Case, Day, config, real_date
 
-from app import coach, db, garmin_sync, i18n, outlook, recovery, suggestions
+from app import athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -58,6 +58,20 @@ class Break(Case):
         long = next(d for d in b["week"] if d["kind"] == "long")
         self.assertLessEqual(suggestions._dist_mid_km(long["detail"]["dist"]), 12)
         self.assertTrue(b["phase"]["why"])
+
+    def test_two_weeks_from_midweek_to_midweek(self) -> None:
+        self.day(real_date(2027, 3, 3))                             # a Wednesday
+        self.train(16)
+        self.event(21.0975, 14)
+        suggestions.build()
+        for n in range(0, 14):                                      # trained up to the Tuesday two weeks later, then ill
+            d = real_date(2027, 3, 3) + dt.timedelta(days=n)
+            if d.weekday() in (0, 1, 3, 6):
+                self.activity((d, "run", 10, 60))
+        self.day(real_date(2027, 3, 31))
+        week = next(w for w in coach.season(suggestions._goal())["weeks"] if w["start"] == "2027-03-29")
+        self.assertGreater(week["week"], 1)
+        self.assertFalse([x for x in week["days"].values() if x["sport"] == "run" and x["kind"] == "quality"])
 
     def test_no_break_no_change(self) -> None:
         self.train(12)
@@ -231,6 +245,51 @@ class Person(Case):
             self.assertIsNotNone(outlook.refuse(sport, km_, date, goal, legs), (sport, km_, goal))
         for sport, km_, goal, legs in (("run", 42.195, 9000, None), ("run", 5, 3000, None), ("tri", 10, None, {"swim": 1500, "run": 3600}), ("bike", 100, None, None)):
             self.assertIsNone(outlook.refuse(sport, km_, day, goal, legs), (sport, km_, goal))
+
+    def jog(self, weeks: int = 20, km_: float = 5, pace: float = 6.4, best: tuple[float, float] = (8, 46), pulse: int = 160) -> None:
+        """Somebody who runs three times a week and never went further or faster than `best`."""
+        rows = [self._row(Day.now - dt.timedelta(days=7 * w + d), "run", km_, km_ * pace) for w in range(weeks) for d in (1, 3, 5)]
+        rows.append(self._row(Day.now - dt.timedelta(days=9), "run", *best))
+        for row in rows:
+            row["avg_hr"], row["max_hr"] = pulse, 190
+        db.upsert_activities(rows)
+
+    def test_recordings_beat_the_answers(self) -> None:
+        """Never more than 8 km and never faster than 5:45/km: 10 km under 50 minutes cannot be entered."""
+        self.jog()
+        best = athlete.facts()["race"]["s"]
+        self.assertGreater(best, 51 * 60)
+        self.assertLess(best, 60 * 60)
+        for minutes, fine in ((38, False), (49, False), (25, False), (60, True)):
+            self.assertEqual(outlook.doubt({"race": {"km": 10, "s": minutes * 60}}) is None, fine, minutes)
+        plain, boast = {"slow": False}, {"known": {"run": {"n": 6, "load": 500, "long": 150}}, "race": {"km": 10, "s": 38 * 60}, "nonstop": 300}
+        kept = outlook.setup("run", 10, None, {"profile": boast})["profile"]
+        self.assertNotIn("known", kept)
+        self.assertNotIn("race", kept)
+        self.assertLessEqual(kept["nonstop"], 46)
+        hours = lambda **profile: [w["hours"] for w in self.plan(10, 12, **profile)["weeks"]]
+        self.assertEqual(hours(**plain), hours(known=boast["known"], race=boast["race"]))
+
+    def test_answers_count_without_recordings(self) -> None:
+        known = {"run": {"n": 4, "load": 200, "long": 80}}
+        ask = lambda: outlook.setup("run", 10, None, {"profile": {"known": known, "race": {"km": 10, "s": 2700}}})["profile"]
+        self.assertEqual(ask()["known"], known)
+        self.assertIn("race", ask())
+        self.jog(weeks=2)                                           # a new watch
+        self.assertEqual(ask()["known"], known)
+        self.assertIsNotNone(outlook.doubt({"race": {"km": 10, "s": 20 * 60}}))
+
+    def test_recordings_correct_an_old_answer(self) -> None:
+        profile = {"race": {"km": 10, "s": 38 * 60}}
+        level = lambda: athlete.Athlete(profile).fitness()["vdot"]
+        before = level()
+        self.jog(weeks=10)
+        self.assertLess(level(), before * .85)
+
+    def test_a_relaxed_runner_is_not_held_back(self) -> None:
+        """Easy runs at a low pulse show more than their pace."""
+        self.jog(km_=10, pace=5.25, best=(12, 63), pulse=135)
+        self.assertLess(athlete.facts()["race"]["s"], 46 * 60)
 
     def test_triathlon(self) -> None:
         self.train(12)

@@ -1166,15 +1166,26 @@ function wizGoal() {
 }
 function wizLevel() {
   const w = wiz, sports = wizSports(), beginner = sports.includes("run") && (w.known.run?.long ?? facts.run.long) < 35;
-  const line = s => { const f = { ...facts[s], ...w.known[s] }, unit = s === "swim" ? "m" : "min";
+  const fixed = sports.filter(s => facts[s].recorded), open = sports.filter(s => !facts[s].recorded), top = s => facts[s].recorded ? facts[s].top : 1e9;
+  // enough recordings: the data are shown and cannot be talked up
+  const read = s => { const f = facts[s], box = (v, t) => `<div><b>${v}</b><span class="muted">${t}</span></div>`;
+    return `<fieldset class="wiz-sport wiz-read"><legend>${sportIcon(s, "easy")}${SPORT_LABEL[s]}</legend>${box(`${num(f.n)}×`, T`per week`)}${box(s === "swim" ? `${num(f.km)} km` : `${num(Math.round(f.load / 6) / 10)} h`, T`trained per week`)}${box(`${num(f.long_km)} km`, T`longest session`)}</fieldset>`; };
+  const line = s => { if (facts[s].recorded) return read(s);
+    const f = { ...facts[s], ...w.known[s] }, unit = s === "swim" ? "m" : "min";
     const box = (k, t, step) => `<label>${t}<input type="number" min="0" step="${step}" data-known="${s}.${k}" value="${f[k] || 0}" /></label>`;
     return `<fieldset class="wiz-sport"><legend>${sportIcon(s, "easy")}${SPORT_LABEL[s]}</legend>${box("n", T`Times per week`, .1)}${box("load", T`Per week in ${unit}`, 1)}${box("long", T`Longest in ${unit}`, 1)}</fieldset>`; };
-  const race = facts.race && !w.race ? `<p class="muted">${T`Your runs so far point to about ${fmtHMS(facts.race.s)} over 10 km. A better race result can be entered here.`}</p>` : "";
-  return wizStep(2, T`Where do you stand?`, `<p class="muted">${facts.any ? T`This is your average of the last six weeks from the recorded sessions. Change what is not right.` : T`No training is recorded yet, so tell the app what you did in the last six weeks. An estimate is enough.`}</p>
+  const race = facts.race ? `<p class="muted">${T`Your runs so far point to about ${fmtHMS(facts.race.s)} over 10 km. Only enter a race here that was not recorded. It has to fit your runs.`}</p>` : "";
+  const names = open.map(s => SPORT_LABEL[s]).join(", ");
+  const intro = !facts.any ? T`No training is recorded yet, so tell the app what you did in the last six weeks. An estimate is enough.`
+    : !open.length ? T`This is the average of the last six weeks, read from your recordings. It cannot be changed, because the plan is built on what you really train. Is something missing? Load an older period in the settings first.`
+    : fixed.length ? T`The app reads your level from your recordings wherever it can. There are too few of them for ${names}, so please tell the app what you did in the last six weeks.`
+    : T`There are too few recordings to read your level from them. Please tell the app what you did in the last six weeks.`;
+  const connect = facts.any ? "" : `<div class="wiz-connect"><p>${T`The plan gets much better with your real data. Connect Garmin first, then the app reads your level by itself.`}</p><button type="button" class="ghost" onclick="openPage('/settings')">${T`Connect Garmin`}</button></div>`;
+  return wizStep(2, T`Where do you stand?`, `${connect}<p class="muted">${intro}</p>
     ${sports.map(line).join("")}
-    ${sports.includes("run") ? `<div class="form-grid">${beginner ? `<label>${T`How long can you run without walking?`}<select data-w="nonstop">${options([[1, T`Hardly at all`], [5, T`About 5 min`], [10, T`About 10 min`], [20, T`About 20 min`], [30, T`30 min or more`]], w.nonstop ?? (facts.run.long ? 10 : 1))}</select></label>` : ""}
+    ${sports.includes("run") ? `<div class="form-grid">${beginner ? `<label>${T`How long can you run without walking?`}<select data-w="nonstop">${options([[1, T`Hardly at all`], [5, T`About 5 min`], [10, T`About 10 min`], [20, T`About 20 min`], [30, T`30 min or more`]].filter(([m]) => m === 1 || m <= top("run") * 1.05), w.nonstop ?? (facts.run.long ? 10 : 1))}</select></label>` : ""}
       <label>${T`A race or fast run from the last months (optional)`}<select data-w="race_km">${options(RUN_KM.slice(0, 4), w.race_km)}</select></label><label>${T`Your time`}<input data-w="race" value="${esc(w.race)}" placeholder="h:mm:ss" /></label></div>${race}` : ""}
-    ${w.sport === "tri" ? `<div class="form-grid"><label>${T`How far can you swim crawl without a break?`}<select data-w="swim">${options([[0, T`I cannot swim crawl yet`], [50, "50 m"], [100, "100 m"], [200, "200 m"], [400, "400 m"], [800, "800 m"], [1500, T`1500 m or more`]], w.swim ?? (facts.swim.long >= 1500 ? 800 : facts.swim.long ? 200 : 50))}</select></label></div>` : ""}
+    ${w.sport === "tri" ? `<div class="form-grid"><label>${T`How far can you swim crawl without a break?`}<select data-w="swim">${options([[0, T`I cannot swim crawl yet`], [50, "50 m"], [100, "100 m"], [200, "200 m"], [400, "400 m"], [800, "800 m"], [1500, T`1500 m or more`]].filter(([m]) => m <= Math.max(50, top("swim"))), w.swim ?? (facts.swim.long >= 1500 ? 800 : facts.swim.long ? 200 : 50))}</select></label></div>` : ""}
     ${check("hurt", T`I am coming back from an injury or illness`, T`The first three weeks stay easy.`)}
     ${check("slow", T`I need more time to recover`, T`For example from about 50 on, with little sleep or a stressful job. Growth is slower and every third week is easier.`)}
     ${check("minor", T`This is only a stop on the way to a bigger event`, T`The plan for the later event stays in charge, with an easier week around this one.`)}`, T`Continue`);

@@ -399,6 +399,8 @@ class _Season:
             wait = rest_weeks(off) - back
             if wait > 0:
                 easy[s] = (off, wait)
+            elif i and mon == self.me.now and 12 <= (gap := self.me.pause(s)) < 60 and self.me.trained_weeks(s, mon, .5 * self.me.usual(s, mon)) >= 4:
+                easy[s] = (round(gap / 7), 1)
             elif off == 1 and back == 0 and i:
                 soft = True
         if self.prof.get("hurt") and i < 3 and "run" in self.base and "run" not in easy:

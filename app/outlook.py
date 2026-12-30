@@ -8,7 +8,7 @@ import datetime as dt
 from typing import Any
 
 from . import analytics, coach, recovery
-from .athlete import WEEK, Athlete, facts
+from .athlete import WEEK, Athlete, facts, longest_ever, recorded
 from .i18n import join, num, tr
 from .library import pace
 
@@ -429,13 +429,48 @@ def race_day(goal: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
 
 # ---------- a new plan ----------
 
+FIT = 1.04                      # a race may be this much better than the recorded runs show
+
+
+def doubt(profile: dict[str, Any]) -> Any | None:
+    """A race result that cannot be right, by itself or next to the recorded runs. None = fine."""
+    race = profile.get("race") or {}
+    km, seconds = race.get("km"), race.get("s")
+    if not km or not seconds:
+        return None
+    if seconds < _record(km) or seconds / km > 15 * 60:
+        return tr("{time} for {km} km cannot be right. Please check your race result, the format is h:mm:ss.", time=hms(seconds), km=num(km))
+    if not recorded("run"):
+        return None
+    best = Athlete().fitness()["before"]
+    if analytics.vdot_for_time(seconds, km) <= best * FIT:
+        return None
+    return tr("{time} for {km} km does not fit your recorded runs. They point to about {best}, and your longest run of the last year has {long} km. The plan goes by the recordings, so leave this field empty. "
+              "If the race is missing in the app, load the period with it in the settings first.", time=hms(seconds), km=num(km), best=hms(5 * round(analytics.vdot_race_time(best, km) / 5)), long=num(longest_ever("run")["km"]))
+
+
+def settle(profile: dict[str, Any]) -> dict[str, Any]:
+    """The answers that count. Where enough is recorded, the data are the level and the answers can only lower it."""
+    out = dict(profile)
+    known = {s: x for s, x in (out.pop("known", None) or {}).items() if not recorded(s)}
+    if known:
+        out["known"] = known
+    if doubt(out):
+        out.pop("race")
+    if out.get("nonstop") is not None and recorded("run"):
+        out["nonstop"] = min(out["nonstop"], round((longest_ever("run", 56) or longest_ever("run"))["min"]))
+    if out.get("swim_nonstop") is not None and recorded("swim"):
+        out["swim_nonstop"] = min(out["swim_nonstop"], round(longest_ever("swim")["km"] * 1000))
+    return out
+
+
 ANSWERS = ("known", "race", "days", "slow", "hurt", "climb", "nonstop", "swim_nonstop", "legs", "minor")
 
 
 def setup(sport: str, km: float, seconds: float | None, config: dict[str, Any] | None) -> dict[str, Any]:
     """The complete setup of an event from the answers given so far. Whatever is missing is suggested."""
     cfg = config or {}
-    given = cfg.get("profile") or {}
+    given = settle(cfg.get("profile") or {})
     prof = {"created": given.get("created") or dt.date.today().isoformat(), "goal": "time" if seconds else "finish", **{k: given[k] for k in ANSWERS if given.get(k) not in (None, "", {})}}
     days = {str(i): int((prof.get("days") or {}).get(str(i), 0)) for i in range(7)} if prof.get("days") else {}
     week = cfg if cfg.get("sessions") else suggest(sport, km, {**facts(), **(prof.get("known") or {})}, days or {str(i): 60 for i in range(7)}, prof["goal"], bool(prof.get("slow")),

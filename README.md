@@ -13,7 +13,7 @@ The interface speaks English and German (switch it in the settings).
 
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
 - **Plan**: week by week up to a run, a triathlon or a ride, made in four steps: your goal, where you stand
-  (filled in from your recorded training), your time per day, a preview. From the first 5 km with walking breaks
+  (read from your recorded training), your time per day, a preview. From the first 5 km with walking breaks
   to a fast marathon or a long-distance triathlon
 - **An honest answer to your goal**: what your training points to today, what is realistic on race day, and what to
   aim for instead if the time is too short or the goal too fast. The decision stays yours
@@ -36,50 +36,91 @@ The interface speaks English and German (switch it in the settings).
 
 All training data in these pictures is made up.
 
-## Requirements
-
-- Python 3.12 or newer (not needed for the Windows program)
-- A Garmin Connect account (or an exported activity list, see below)
-- An internet connection for Garmin, fonts, charts and map tiles
-
 ## Install and start
 
-### Windows, without Python
+You need no programming knowledge and about ten minutes.
 
-1. Download `Event-TRAINer.exe` from the [latest release](https://github.com/Chrizzle1507/event-trainer/releases/latest).
-2. Double-click it. The first start takes a little longer, then your browser opens the app.
+| Your computer | The way to go |
+| --- | --- |
+| Windows | Download one file and double-click it, see [Windows](#windows) |
+| Mac | Install Python, download the folder, double-click, see [macOS](#macos) |
 
-The program is not signed, so Windows may warn you at the first start. Choose **More info**, **Run anyway**.
-Your data is kept in `%LOCALAPPDATA%\Event TRAINer`. To update, replace the file with the new one.
+### Windows
 
-### Windows, with Python
+1. **Download** [Event-TRAINer.exe](https://github.com/Chrizzle1507/event-trainer/releases/latest/download/Event-TRAINer.exe)
+   and put it where it can stay, for example in your Documents folder.
+2. **Double-click it.** The program is not signed, so Windows may show "Windows protected your PC". Click **More info**
+   and **Run anyway**.
+3. A black window opens, and after a few seconds your browser shows the app.
 
-1. Download the repository (green **Code** button, **Download ZIP**) and unzip it, or clone it.
-2. Double-click `start.bat`. The first start creates a virtual environment and installs the
-   packages, which takes a minute or two. Your browser then opens <http://127.0.0.1:8771>.
+Your data is kept in `%LOCALAPPDATA%\Event TRAINer`.
+
+<details>
+<summary>Windows with Python, for the newest state of the code</summary>
+
+1. Install Python 3.12 or newer from <https://www.python.org/downloads/>. Tick **Add python.exe to PATH** if you see it.
+2. Click the green **Code** button on the [project page](https://github.com/Chrizzle1507/event-trainer), then
+   **Download ZIP**. Right-click the file and choose **Extract All**.
+3. Open the folder and double-click `start.bat`. The first start installs the packages and takes a minute or two.
+
+Your data is kept in the `data` folder inside. It is separate from the data of the program above.
+
+</details>
 
 ### macOS
 
-1. Install Python 3.12 or newer from <https://www.python.org>, then download the repository and unzip it.
-2. Double-click `start.command`. The first start creates a virtual environment and installs the
-   packages, which takes a minute or two. Your browser then opens <http://127.0.0.1:8771>.
-
-macOS may block the file at first because it comes from the internet. If so, open **System Settings,
-Privacy & Security** and choose **Open Anyway**.
+1. **Install Python.** Download it from <https://www.python.org/downloads/> (version 3.12 or newer), open the file and
+   click through the installation.
+2. **Download the app.** On the [project page](https://github.com/Chrizzle1507/event-trainer) click the green
+   **Code** button, then **Download ZIP**.
+3. **Unpack it.** Double-click the ZIP file and move the folder to a place where it can stay, for example your home folder.
+4. **Start it.** Open the folder and double-click `start.command`. macOS blocks it the first time because it comes from
+   the internet. Close the message, open **System Settings, Privacy & Security**, scroll down, choose **Open Anyway**
+   and double-click the file again.
+5. A terminal window opens. The first start installs what the app needs and takes a minute or two. Then your browser
+   opens <http://127.0.0.1:8771>.
 
 ### Linux
 
-Run `bash start.command` in the folder of the app.
+Install Python 3.12 or newer, then run `bash start.command` in the folder of the app.
 
-The app is developed on Windows. macOS and Linux should work but have not been tested on a real machine.
-If something breaks, please open an issue.
+### Every day
+
+- **Start**: double-click `Event-TRAINer.exe`, `start.bat` or `start.command` again.
+- **Stop**: close the black window (or the terminal window). The browser page alone does not run the app.
+- **Update the Windows program**: stop it and replace the file with the new one. Your data stays.
+- **Update the folder**: download the ZIP again and unpack it into a new folder. Stop the app and copy the `data` folder
+  from the old folder into the new one, it holds your training, your plan and the Garmin sign-in. If you use your own
+  photos, copy those from `static` as well.
+- **Remove**: delete the file or the folder, and for the Windows program also `%LOCALAPPDATA%\Event TRAINer`.
+
+### If it does not start
+
+| What you see | What helps |
+| --- | --- |
+| "Python was not found" or "Python 3.12 or newer is needed" | Install the newest version from python.org and start again |
+| "The packages could not be installed" | Check your internet connection and start again |
+| The browser says the page cannot be reached | Wait ten seconds and reload. The black window has to stay open |
+| "address already in use" or "only one usage of each socket address" | The app is already running in another window |
+
+The app is developed on Windows. The automatic tests also run on Linux and macOS, but nobody has tried it on a real Mac
+yet. If something breaks, please open an issue.
 
 ## First steps
 
+You need a Garmin Connect account. Without one, see [below](#without-a-garmin-sign-in).
+
 1. Open the **settings** (top right) and sign in to Garmin. If you use two-factor sign-in, the app asks for the code.
 2. Use **Reload an older period** to load your history. More history makes the estimates better.
-3. Go to **Plan** and add an event. The app recommends how many runs, rides, swims and strength sessions fit your
-   goal, your level and your days. You can change everything, also later.
+3. Go to **Plan** and add an event. The app reads your level from your recordings and recommends how many runs, rides,
+   swims and strength sessions fit your goal and your days. You can change that week, also later.
+
+### Where the app gets your level from
+
+With at least six weeks of recordings and four sessions of a sport, your level comes from the data: how often, how much,
+how long and how fast. You cannot enter a higher level by hand, and a race result only counts if it fits your runs. The
+app asks only what a watch does not know, for example your time per day or an injury. If there is too little data, it asks
+for your training of the last six weeks and switches to the recordings later.
 
 New activities are loaded with the button at the top right.
 
