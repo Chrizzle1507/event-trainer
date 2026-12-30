@@ -326,7 +326,7 @@ button.row { cursor: pointer; } button.row:hover { background: var(--fill); } bu
 .plan-top h1 { font-size: clamp(1.9rem, 1.2rem + 2.6vw, 3rem); font-weight: 720; font-stretch: 115%; letter-spacing: -.03em; line-height: 1.04; }
 .plan-top .meta { margin-top: 8px; color: var(--muted); font-size: 1.05rem; }
 .plan-days { text-align: right; } .plan-days b { display: block; font-size: 2.6rem; font-weight: 740; font-stretch: 118%; line-height: 1; letter-spacing: -.03em; } .plan-days span { color: var(--muted); font-size: .9rem; }
-.verdict { font-weight: 700; } .verdict.ok { color: var(--ok); } .verdict.tight { color: var(--warn); } .verdict.risk { color: var(--risk); }
+.verdict { font-weight: 700; } .verdict.ok { color: var(--ok); } .verdict.tight { color: var(--warn); } .verdict.risk { color: var(--risk); } .verdict:is(.easy, .done) { color: var(--ok); } .verdict.early { color: var(--risk); }
 .plain-list { margin: 0; padding-left: 18px; } .plain-list li + li { margin-top: 8px; } .plain-list li { max-width: 74ch; }
 
 /* ---- plan: the line to the race. The loco is sticky, so it rides as you scroll ---- */
@@ -368,6 +368,14 @@ button.row { cursor: pointer; } button.row:hover { background: var(--fill); } bu
 .form { display: flex; flex-direction: column; gap: 16px; align-items: flex-start; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 18px; width: 100%; }
 .form label { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; color: var(--muted); width: 100%; } .form label input, .form label select { color: var(--text); }
+.form fieldset { border: 0; margin: 0; padding: 0; width: 100%; } .form h4 { margin: 6px 0 0; font-size: 1rem; }
+.wiz-no { margin: 0 0 -12px; font-size: .88rem; } .wiz-nav { display: flex; gap: 10px; } #wizErr { margin: 0; }
+#newEvent { scroll-margin-top: 76px; } .wiz-sport { display: grid; align-items: end; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; } .wiz-sport legend { display: flex; align-items: center; gap: 8px; font-weight: 650; margin-bottom: 8px; padding: 0; } .wiz-sport input { width: 100%; }
+.form label.wiz-check { flex-direction: row; align-items: flex-start; gap: 12px; color: var(--text); font-size: .95rem; cursor: pointer; } .wiz-check input { min-height: 0; width: 20px; height: 20px; margin: 2px 0 0; flex: none; } .wiz-check small { display: block; color: var(--muted); font-size: .86rem; }
+.wiz-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px; width: 100%; margin-top: 8px; } .wiz-days label { display: flex; flex-direction: column; gap: 6px; font-size: .9rem; } .wiz-days select { width: 100%; }
+.wiz-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 4px 32px; width: 100%; } .wiz-step { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding: 8px 0; } .wiz-step span { flex: 1; } .wiz-step b { min-width: 1.4em; text-align: center; font-size: 1.1rem; font-variant-numeric: tabular-nums; } .wiz-step button { width: 44px; min-height: 44px; font-size: 1.1rem; }
+.wiz-verdict { font-size: 1.35rem; margin: 0; } .wiz-bars { display: flex; align-items: flex-end; gap: 3px; height: 110px; width: 100%; } .wiz-bars i { flex: 1; background: var(--vol); border-radius: 3px 3px 0 0; } .wiz-bars i.easy { opacity: .45; }
+.stop-days.wiz-first { margin: 0; padding: 0; background: none; width: 100%; }
 .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 26px; width: 100%; margin-bottom: 16px; }
 .cfg-row { font-size: .92rem; color: var(--muted); } .cfg-row b { color: var(--text); } .cfg-row select { display: block; width: 100%; margin-top: 6px; color: var(--text); }
 .cfg-cap, .cfg-note { grid-column: 1 / -1; font-size: .92rem; } .cap-ok { color: var(--ok); } .cap-warn { color: var(--warn); }

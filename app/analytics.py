@@ -592,21 +592,9 @@ def _project(efforts: list[dict[str, Any]], assume_endurance: bool = False) -> d
 
 
 def estimate_ftp() -> int | None:
-    """FTP: user override > Garmin's stored FTP > estimate from best power."""
-    override = db.get_setting("ftp_override")
-    if override:
-        return int(override)
-    garmin = db.get_setting("garmin_ftp")
-    if garmin:
-        return int(garmin)
-    best = 0.0
-    for a in db.get_activities("bike"):
-        raw = json.loads(a["raw"]) if a.get("raw") else {}
-        dur = a.get("duration_s") or 0
-        pw = raw.get("normPower") or raw.get("avgPower") or 0
-        if 1200 <= dur <= 7200 and pw:
-            best = max(best, pw)
-    return round(best * 0.95) if best else None
+    """FTP: your own value, else Garmin's, else an estimate from the rides (athlete.power)."""
+    from .athlete import power
+    return power()[0]
 
 
 def vo2_points() -> list[tuple[str, float]]:
@@ -666,13 +654,6 @@ def vdot_for_time(time_s: float, dist_km: float) -> float:
         else:
             hi = mid
     return round((lo + hi) / 2, 1)
-
-
-def performance_vdot(efforts: list[dict[str, Any]]) -> float | None:
-    """VDOT your actual best efforts (5k–HM) prove — Daniels' race-equivalent
-    tables assume full endurance training, so this is the 'trained' marathon."""
-    vals = [vdot_for_time(e["time"], e["distance"]) for e in efforts if 4.9 <= e["distance"] <= 21.2]
-    return max(vals) if vals else None
 
 
 def vo2max_info() -> dict[str, Any] | None:

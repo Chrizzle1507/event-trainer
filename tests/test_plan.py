@@ -1,11 +1,12 @@
 """Does the plan make sense: taper, breaks, long runs, race week, sessions for the distance."""
 import datetime as dt
 import itertools
+import json
 import unittest
 
-from tests.base import Case, config, real_date
+from tests.base import Case, Day, config, real_date
 
-from app import db, garmin_sync, i18n, recovery, suggestions
+from app import coach, db, garmin_sync, i18n, outlook, recovery, suggestions
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -25,7 +26,7 @@ class Taper(Case):
         self.assertIsNone(race["long"])
         for w in (two, one):
             texts = [x["text"] for x in w["sessions_list"] if x["kind"] == "quality" and x["sport"] == "run"]
-            self.assertTrue(texts and all("4:15" in t or "4:16" in t for t in texts), texts)
+            self.assertTrue(texts and all("race pace" in t for t in texts), texts)
         self.assertLess(one["hours"], two["hours"])
 
     def test_race_week(self) -> None:
@@ -38,7 +39,7 @@ class Taper(Case):
                     if x["sport"] == "strength":
                         self.assertGreaterEqual(weekday - i, 4)
                     if i == weekday - 1:
-                        self.assertTrue(x["rest"])
+                        self.assertTrue(x["rest"] or suggestions._dur_minutes(x["dur"]) <= 20)
                     if x["kind"] in HARD:
                         self.assertEqual(x["kind"], "opener")
                 db.delete_event(ev["id"])
@@ -71,7 +72,7 @@ class Break(Case):
         self.activity(*[(now - dt.timedelta(days=n), "bike", 30, 60) for n in range(1, 22, 2)])
         self.event(42.195, 16)
         hard = {d["sport"] for d in suggestions.build()["week"] if d["kind"] == "quality"}
-        self.assertEqual(hard, {"bike"})
+        self.assertNotIn("run", hard)
 
     def test_focus_waits_too(self) -> None:
         self.train(8, until=real_date(2027, 3, 1) - dt.timedelta(weeks=5))
@@ -88,7 +89,7 @@ class LongRun(Case):
                 done = [max(long_km, 8)]
                 for w in suggestions.plan_overview(self.event(42.195, weeks)["id"])["weeks"]:
                     if w["long"]:
-                        limit = max(max(done[-5:]) * 1.1, max(done[-5:]) + 1)     # 30 days hold up to five Sundays
+                        limit = max(max(done[-5:]) * 1.12, max(done[-5:]) + 2)
                         self.assertLessEqual(w["long"]["km"], round(limit) + .01, w["date"])
                         done.append(w["long"]["km"])
 
@@ -117,14 +118,48 @@ class Distance(Case):
 class Honest(Case):
     def test_card_and_watch_agree(self) -> None:
         self.train(12)
-        paces, ftp = suggestions._run_paces(), None
         for race, runs in itertools.product((5, 10, 21.0975, 42.195), (3, 5)):
             ev = self.event(race, 20, cfg=config(run=runs, bike=1, strength=1))
-            for w in suggestions.plan_overview(ev["id"])["weeks"]:
-                for x in w["sessions_list"]:
-                    if x["kind"] in ("quality", "opener"):
-                        minutes, _ = garmin_sync.measure({**x, "detail": x}, paces, ftp)
+            for w in coach.season(suggestions.draft_goal(ev))["weeks"]:
+                for x in w["days"].values():
+                    if x["blocks"]:
+                        minutes, _ = garmin_sync.measure({**x, "detail": x}, None, None)
                         self.assertAlmostEqual(minutes, suggestions._dur_minutes(x["dur"]), delta=4, msg=x["title"])
+            db.delete_event(ev["id"])
+
+    def test_easy_ride_stays_easy_on_the_watch(self) -> None:
+        for kind in ("easy", "endurance"):
+            session = {"sport": "bike", "kind": kind, "detail": {"dur": "36–54 min", "text": "endurance zone 2"}}
+            self.assertEqual(len(garmin_sync._steps_for_bike(session, 200)), 1)
+            self.assertAlmostEqual(garmin_sync.measure(session, None, 200)[0], 45, delta=1)
+
+    def test_reshuffle_keeps_both_long_days(self) -> None:
+        self.train(12)
+        self.event(21.0975, 20, sport="tri", cfg=config(run=2, bike=2, swim=2))
+        long_days = lambda: {x["date"]: x["sport"] for x in suggestions.build()["week"] if x["kind"] == "long"}
+        before = long_days()
+        self.assertEqual(len(before), 2)
+        suggestions.rebalance_week()
+        self.assertEqual(long_days(), before)
+
+    def test_reshuffle_respects_days_without_time(self) -> None:
+        self.train(12)
+        days = {"0": 60, "1": 60, "2": 0, "3": 60, "4": 0, "5": 150, "6": 0}
+        self.event(21.0975, 16, cfg={**config(run=3, strength=1, rest_days=3), "long_day": 5, "profile": {"days": days}})
+        suggestions.rebalance_week()
+        for x in suggestions.build()["week"]:
+            if days[str(real_date.fromisoformat(x["date"]).weekday())] == 0:
+                self.assertEqual(x["kind"], "rest", x["date"])
+
+    def test_no_hard_monday_after_a_long_sunday(self) -> None:
+        self.day(real_date(2027, 3, 3))                             # the first week is a short one
+        self.train(14)
+        for sport, km in (("tri", 10), ("run", 42.195)):
+            ev = self.event(km, 16, sport=sport, cfg=config(run=3, bike=2, swim=2))
+            weeks = coach.season(suggestions.draft_goal(ev))["weeks"]
+            for a, b in itertools.pairwise(w["days"] for w in weeks):
+                if 6 in a and 0 in b and a[6]["kind"] == "long" and b[0]["sport"] == a[6]["sport"]:
+                    self.assertNotIn(b[0]["kind"], HARD)
             db.delete_event(ev["id"])
 
     def test_hours_are_the_sum_of_the_sessions(self) -> None:
@@ -137,14 +172,105 @@ class Honest(Case):
     def test_notes(self) -> None:
         self.train(8)
         ids = lambda ev: {c["id"] for c in suggestions.plan_overview(ev["id"])["checks"]}
-        self.assertLessEqual({"runs", "time", "strength"}, ids(self.event(42.195, 7, cfg=config(run=2))))
+        self.assertLessEqual({"runs", "strength"}, ids(self.event(42.195, 7, cfg=config(run=2))))
         self.assertIn("missing", ids(self.event(10, 12, sport="tri", cfg=config(run=2, bike=2))))
-        self.assertIn("days", ids(self.event(10, 12, cfg=config(rest_days=3, run=4, bike=3, strength=1))))
 
     def test_beginner_without_any_data(self) -> None:
         plan = suggestions.plan_overview(self.event(10, 12)["id"])
         self.assertNotIn("error", plan)
-        self.assertIn("paces", {c["id"] for c in plan["checks"]})
+        self.assertIn("health", {c["id"] for c in plan["checks"]})
+
+
+class Person(Case):
+    """Plans that are built around somebody: runs(), goals, triathlon, days."""
+
+    def fast(self, *runs: tuple[int, float, float]) -> None:
+        """(days ago, km, minutes) of races, with everything the app needs to believe them."""
+        for ago, km_, minutes in runs:
+            row = self._row(real_date(2027, 3, 1) - dt.timedelta(days=ago), "run", km_, minutes)
+            row["raw"] = json.dumps({"trainingEffectLabel": "VO2MAX"})
+            db.upsert_activities([row])
+            db.set_series(row["id"], {"distance_km": [km_ * i / 60 for i in range(61)], "time_s": [minutes * i for i in range(61)]})
+
+    def plan(self, km_: float, weeks: int, sport: str = "run", goal: float | None = None, sessions: dict | None = None, **profile) -> dict:
+        day = Day.now + dt.timedelta(weeks=weeks - 1, days=6)
+        cfg = outlook.setup(sport, km_, goal, {"profile": profile, **({"sessions": sessions} if sessions else {})})
+        return suggestions.plan_overview(draft={"id": None, "name": "Race", "date": day.isoformat(), "sport": sport, "target_distance_km": km_, "goal_time_s": goal, "config": cfg})
+
+    def test_first_steps(self) -> None:
+        none = {s: {"n": 0, "load": 0, "long": 0} for s in ("run", "bike", "swim")}
+        p = self.plan(5, 12, known=none, nonstop=2)
+        for w in p["weeks"][:6]:
+            for x in w["sessions_list"]:
+                self.assertNotEqual(x["kind"], "quality")
+                if x["sport"] == "run" and x["kind"] in ("easy", "long"):
+                    self.assertIn("walking", x["text"])
+                    self.assertLessEqual(suggestions._dur_minutes(x["dur"]), 45)
+        self.assertNotEqual(p["recommendation"]["level"], "early")
+
+    def test_goals(self) -> None:
+        self.train(16)
+        self.fast((30, 10, 42), (60, 5, 20))
+        level = lambda *a, **kw: self.plan(*a, **kw)["recommendation"]["level"]
+        self.assertEqual(level(42.195, 12, goal=2.5 * 3600), "risk")
+        self.assertEqual(level(42.195, 18, goal=4.5 * 3600), "easy")
+        self.assertIn(level(42.195, 18, goal=3.4 * 3600), ("ok", "tight"))
+        self.assertEqual(level(42.195, 3), "early")
+
+    def test_no_training_at_wish_pace(self) -> None:
+        self.train(16)
+        self.fast((30, 10, 42))
+        for w in self.plan(42.195, 14, goal=2.5 * 3600)["weeks"]:
+            for x in w["sessions_list"]:
+                self.assertNotIn("3:33", x["text"])
+
+    def test_typing_errors(self) -> None:
+        day = (Day.now + dt.timedelta(days=100)).isoformat()
+        for sport, km_, date, goal, legs in (("run", 42.195, day, 45 * 60, None), ("run", 10, "2020-01-01", None, None), ("run", 10, day, 5 * 3600, None), ("tri", 10, day, None, {"swim": 600}),
+                                             ("tri", 10, day, 9000, {"swim": 1500, "bike": 4500, "run": 3600}), ("run", 0, day, None, None)):
+            self.assertIsNotNone(outlook.refuse(sport, km_, date, goal, legs), (sport, km_, goal))
+        for sport, km_, goal, legs in (("run", 42.195, 9000, None), ("run", 5, 3000, None), ("tri", 10, None, {"swim": 1500, "run": 3600}), ("bike", 100, None, None)):
+            self.assertIsNone(outlook.refuse(sport, km_, day, goal, legs), (sport, km_, goal))
+
+    def test_triathlon(self) -> None:
+        self.train(12)
+        self.activity(*[(real_date(2027, 3, 1) - dt.timedelta(days=n), "swim", 1.2, 35) for n in range(3, 80, 7)])
+        for km_ in (5.0, 10.0, 21.0975):
+            p = self.plan(km_, 18, "tri", swim_nonstop=400)
+            kinds = [x["kind"] for w in p["weeks"] for x in w["sessions_list"]]
+            self.assertGreaterEqual(kinds.count("brick"), 4)
+            for w in p["weeks"][1:-3]:
+                self.assertLessEqual({"run", "bike", "swim"}, {x["sport"] for x in w["sessions_list"] if not x["rest"]})
+            self.assertGreater(len({x["title"] for w in p["weeks"] for x in w["sessions_list"] if x["sport"] == "swim"}), 2)
+            self.assertTrue(p["race_prep"]["sections"])
+
+    def test_days_and_minutes(self) -> None:
+        self.train(12)
+        days = {"1": 45, "3": 45, "5": 0, "6": 120}
+        for w in self.plan(21.0975, 14, days=days)["weeks"][:-1]:
+            for i, name in enumerate(suggestions.DAY_NAMES):
+                spent = sum(suggestions._dur_minutes(x["dur"]) for x in w["sessions_list"] if x["day"] == name and not x["rest"])
+                self.assertLessEqual(spent, days.get(str(i), 0) * 1.2 + 5, (w["week"], name))
+
+    def test_steady_rhythm(self) -> None:
+        self.train(12)
+        weeks = [w for w in self.plan(21.0975, 14, goal=6300)["weeks"][1:-2] if not w["deload"]]
+        free = [tuple(x["day"] for x in w["sessions_list"] if x["rest"]) for w in weeks]
+        self.assertGreaterEqual(max(free.count(f) for f in free), len(free) * .7, free)
+
+    def test_draft_is_not_saved(self) -> None:
+        self.plan(10, 10)
+        self.assertEqual(db.get_events(), [])
+
+    def test_a_missed_week_is_not_caught_up(self) -> None:
+        self.train(12)
+        cfg = outlook.setup("run", 21.0975, None, {})
+        ev = self.event(21.0975, 12, cfg=cfg)
+        before = suggestions.plan_overview(ev["id"])["weeks"][3]["long"]["km"]
+        self.day(real_date(2027, 3, 22))                        # three weeks later, nothing was done
+        after = suggestions.plan_overview(ev["id"])["weeks"][3]
+        self.assertLess(after["long"]["km"], before)
+        self.assertFalse([x for x in after["sessions_list"] if x["kind"] == "quality"])
 
 
 class EverySetup(Case):

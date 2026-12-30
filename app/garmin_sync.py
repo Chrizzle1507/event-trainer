@@ -14,7 +14,7 @@ from typing import Any
 
 from garminconnect import Garmin
 
-from . import analytics, db, focus, nights
+from . import analytics, db, focus, library, nights
 from .i18n import tr
 
 TOKEN_DIR = Path(__file__).resolve().parent.parent / "data" / ".garmin_token"
@@ -503,6 +503,8 @@ def _steps_for_run(session: dict, paces: dict) -> list:
     from garminconnect.workout import (
         create_warmup_step, create_cooldown_step, create_distance_interval_step,
         create_interval_step, create_recovery_step, create_repeat_group)
+    if (session.get("detail") or {}).get("blocks"):
+        return library.watch_steps(session["detail"]["blocks"])
     kind = session.get("kind")
     det = session.get("detail", {}) or {}
     text = det.get("text", "") or ""
@@ -580,16 +582,18 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
     from garminconnect.workout import (
         create_warmup_step, create_cooldown_step, create_interval_step,
         create_recovery_step, create_repeat_group)
+    if (session.get("detail") or {}).get("blocks"):
+        return library.watch_steps(session["detail"]["blocks"])
     kind = session.get("kind")
     det = session.get("detail", {}) or {}
-    mins = _minutes(det.get("dur", "")) or (90 if kind in ("long", "endurance") else 60)
+    mins = round(_est_secs(det) / 60) if det.get("dur") else 90 if kind in ("long", "endurance") else 60
 
     def powered(step, lo, hi):
         if ftp:
             step.targetType, step.targetValueOne, step.targetValueTwo = _power_target(ftp, lo, hi)
         return step
 
-    if kind in ("endurance", "long"):
+    if kind in ("endurance", "long", "easy"):
         return [powered(create_interval_step(mins * 60, 1), 0.56, 0.75)]
     if kind == "recovery":
         return [powered(create_interval_step(mins * 60, 1), 0.3, 0.55)]

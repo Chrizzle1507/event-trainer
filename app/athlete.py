@@ -1,0 +1,248 @@
+"""Who the plan is for: what someone really trains, how fast they are and what a break has cost.
+
+Everything comes from the recorded sessions. What was answered when the plan was made ("known") stands in for
+the weeks before the plan, so it also works for people without any data. Weeks are the unit, because one missed
+day says nothing and one jog during an injury does not make a trained runner.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+from typing import Any
+
+from . import analytics, db
+
+WEEK = dt.timedelta(weeks=1)
+LOW = .35                       # a week with less than this share of the usual training does not count as trained
+
+
+def monday(day: dt.date) -> dt.date:
+    return day - dt.timedelta(days=day.weekday())
+
+
+# ---------- oxygen and pace (Daniels & Gilbert) ----------
+
+def _vo2(speed: float) -> float:
+    return -4.60 + .182258 * speed + .000104 * speed * speed            # speed in m/min
+
+
+def pace_at(vdot: float, share: float) -> float:
+    """Seconds per km at this share of the VO2max."""
+    a, b, c = .000104, .182258, -4.60 - share * vdot
+    return 60000 / ((-b + math.sqrt(b * b - 4 * a * c)) / (2 * a))
+
+
+def _vdot_from_easy(sec_per_km: float) -> float:
+    """What somebody who runs this fast on easy days is good for at least. Slow runners work harder on easy days."""
+    speed = 60000 / sec_per_km
+    return max(18.0, _vo2(speed) / (.76 if sec_per_km > 440 else .72 if sec_per_km > 380 else .69))
+
+
+# ---------- recorded sessions ----------
+
+_cache: dict[str, Any] = {}
+
+
+def _hard(a: dict[str, Any], raw: dict[str, Any]) -> bool:
+    if raw.get("trainingEffectLabel") in ("LACTATE_THRESHOLD", "VO2MAX", "ANAEROBIC_CAPACITY", "SPEED"):
+        return True
+    z45 = (raw.get("hrTimeInZone_4") or 0) + (raw.get("hrTimeInZone_5") or 0)
+    return bool(a.get("duration_s")) and z45 / a["duration_s"] > .25
+
+
+def sessions() -> list[dict[str, Any]]:
+    """Every run, ride and swim up to today, oldest first: day, sport, minutes, km, hard, watts."""
+    today = dt.date.today()
+    key = (str(db.DB_PATH), db.version(), today.isoformat())
+    if _cache.get("key") != key:
+        out = []
+        for a in reversed(db.get_activities(None)):
+            day, minutes = dt.date.fromisoformat(a["start_time"][:10]), (a.get("duration_s") or 0) / 60
+            if day > today or minutes < 8 or a["sport"] not in ("run", "bike", "swim"):
+                continue
+            raw = json.loads(a["raw"]) if a.get("raw") else {}
+            out.append({"id": a["id"], "day": day, "sport": a["sport"], "min": minutes, "km": (a.get("distance_m") or 0) / 1000,
+                        "hard": _hard(a, raw), "watts": raw.get("normPower") or raw.get("avgPower") or 0, "best20": raw.get("maxAvgPower_1200") or 0,
+                        "climb": a.get("elevation_m") or 0})
+        _cache.update(key=key, rows=out, any=bool(out))
+    return _cache["rows"]
+
+
+def _median(xs: list[float]) -> float | None:
+    xs = sorted(xs)
+    return xs[len(xs) // 2] if xs else None
+
+
+def power() -> tuple[int | None, bool]:
+    """(FTP, is it reliable?). Your own value or Garmin's first. A best 20 minutes counts, a normal ride does not:
+    from easy rides the FTP can only be guessed, they are ridden at about 75 % of it."""
+    for key in ("ftp_override", "garmin_ftp"):
+        if db.get_setting(key):
+            return int(db.get_setting(key)), True
+    since = dt.date.today() - dt.timedelta(days=240)
+    rides = [s for s in sessions() if s["sport"] == "bike" and s["min"] >= 20 and s["watts"]]
+    rides = [s for s in rides if s["day"] >= since] or rides
+    if not rides:
+        return None, False
+    proof = max([s["best20"] * .95 for s in rides] + [s["watts"] * .95 for s in rides if s["hard"] and s["min"] <= 90])
+    guess = (_median([s["watts"] for s in rides if not s["hard"]]) or 0) / .75
+    return (round(proof), True) if proof >= guess * .97 else (round(guess), False)
+
+
+class Athlete:
+    """`profile` = answers of the plan (may be empty), `start` = first Monday of the plan."""
+
+    def __init__(self, profile: dict[str, Any] | None = None, start: dt.date | None = None) -> None:
+        self.profile = profile or {}
+        self.now = monday(dt.date.today())
+        self.start = start or self.now
+        self.known = self.profile.get("known") or {}
+        self.planned: dict[str, dict[dt.date, tuple[float, float]]] = {"run": {}, "bike": {}, "swim": {}}
+        self.done: dict[str, dict[dt.date, tuple[float, float]]] = {"run": {}, "bike": {}, "swim": {}}
+        rows = sessions()
+        self.silent = not rows                      # nobody records anything: believe the plan
+        for s in rows:
+            week, amount = monday(s["day"]), s["km"] * 1000 if s["sport"] == "swim" else s["min"]
+            load, long = self.done[s["sport"]].get(week, (0.0, 0.0))
+            self.done[s["sport"]][week] = (load + amount, max(long, amount))
+
+    # ----- weeks: minutes for running and cycling, metres for swimming -----
+
+    def week(self, sport: str, mon: dt.date) -> tuple[float, float]:
+        """(all of it, longest session)"""
+        done, plan = self.done[sport].get(mon, (0.0, 0.0)), self.planned[sport].get(mon, (0.0, 0.0))
+        if mon > self.now or (self.silent and mon >= self.start):
+            return plan
+        if mon == self.now and mon >= self.start:
+            return max(done, plan)
+        told = self.known.get(sport)
+        if mon < self.start and told is not None and mon >= self.start - 6 * WEEK:
+            return float(told.get("load") or 0), float(told.get("long") or 0)
+        return done
+
+    def usual(self, sport: str, mon: dt.date) -> float:
+        """A good normal week of the last five months."""
+        weeks = sorted((self.week(sport, mon - i * WEEK)[0] for i in range(1, 21)), reverse=True)
+        best = [x for x in weeks[:8] if x]
+        return sum(best) / max(4, len(best))
+
+    def level(self, sport: str, mon: dt.date) -> float:
+        """What the body is used to right now: the best of the last four weeks, unless it was an exception."""
+        last = [self.week(sport, mon - i * WEEK)[0] for i in range(1, 5)]
+        return min(max(last), 1.35 * sum(last) / 4 if sum(1 for x in last if x) > 2 else 1.7 * sum(last) / 4)
+
+    def longest(self, sport: str, mon: dt.date) -> float:
+        return max(self.week(sport, mon - i * WEEK)[1] for i in range(1, 6))
+
+    def off(self, sport: str, mon: dt.date) -> tuple[int, int]:
+        """(weeks the last break took, weeks of training since then). (0, 99) without a break in the last months.
+        Cycling and swimming keep the heart going, but legs forget running, so every sport counts for itself."""
+        usual = self.usual(sport, mon)
+        if usual <= 0:
+            return 0, 99
+        low, back, gap = 0, 99, 0
+        first = min([*self.done[sport], *([self.start - 6 * WEEK] if self.known.get(sport) else [])], default=self.start)
+        for i in range(26, 0, -1):
+            wk = mon - i * WEEK
+            if wk < first:
+                continue
+            load, plan = self.week(sport, wk)[0], self.planned[sport].get(wk, (0.0, 0.0))[0]
+            if load < LOW * usual and not (plan and load >= .4 * plan):        # a week that was planned small is no break
+                low += 1
+            else:
+                if low:
+                    gap, back = low, 0
+                low, back = 0, min(99, back + 1)
+        return (low, 0) if low else (gap, back)
+
+    def days_off(self, sport: str) -> int:
+        """Days since the last session of this sport."""
+        last = max((s["day"] for s in sessions() if s["sport"] == sport), default=None)
+        return (dt.date.today() - last).days if last else 999
+
+    def trained_weeks(self, sport: str, mon: dt.date, least: float) -> int:
+        return sum(1 for i in range(1, 9) if self.week(sport, mon - i * WEEK)[0] >= least)
+
+    # ----- running -----
+
+    def easy_pace(self) -> float | None:
+        """Usual pace of easy runs in s/km."""
+        since = dt.date.today() - dt.timedelta(days=150)
+        runs = [s for s in sessions() if s["sport"] == "run" and not s["hard"] and s["km"] >= 1.5 and s["min"] >= 10]
+        recent = [s for s in runs if s["day"] >= since] or runs[-20:]
+        told = (self.known.get("run") or {}).get("pace")
+        return _median([s["min"] * 60 / s["km"] for s in recent]) or told
+
+    def fitness(self) -> dict[str, Any]:
+        """{"vdot", "source": race | runs | guess}. A race or a really hard run proves something. The fastest 5 km
+        of someone who only jogs do not, there the usual easy pace says more."""
+        efforts, told, today = [], self.profile.get("race") or {}, dt.date.today()
+        if told.get("km") and told.get("s"):
+            efforts.append((analytics.vdot_for_time(told["s"], told["km"]), self.start))
+        hard = {s["id"] for s in sessions() if s["sport"] == "run" and s["hard"]}
+        soft = []
+        for days in (60, 150, 365, 540):                        # an old race still counts, but a little less every month
+            for e in analytics.best_efforts(days):
+                if 4.9 <= e["distance"] <= 21.2:
+                    day = dt.date.fromisoformat(e["date"][:10])
+                    value = analytics.vdot_for_time(e["time"], e["distance"]) * (1 - .006 * max(0.0, (today - day).days / 30.4 - 1))
+                    (efforts if e["activity_id"] in hard else soft).append((value, day))
+        soft = [max(soft)[0]] if soft else []
+        easy = self.easy_pace()
+        by_easy = _vdot_from_easy(easy) if easy else 0
+        watch = analytics._latest_vo2()
+        if watch and not efforts:                               # the VO2max of the watch is usually a bit too kind
+            soft.append(watch * .92)
+        proof = None
+        if efforts:
+            (best, proof), source = max(efforts), "race"
+            if by_easy > best * 1.12:                           # nobody jogs that fast, so it was no race
+                best, source = by_easy, "runs"
+        elif by_easy or soft:
+            best, source = max([by_easy] + soft), "runs"
+        else:
+            told_load = float((self.known.get("run") or {}).get("load") or 0)       # who runs more is usually faster, too
+            best, source = 30 + min(13.0, told_load / 28), "guess"
+        off, back = self.off("run", self.now)
+        loss = 0.0
+        if off >= 3 and not (proof and proof >= self.now - back * WEEK):                                          # about 1 % per week off, and back in half the time
+            loss = min(.12, .012 * off) * max(0.0, 1 - back / max(2, off * .6))
+        return {"vdot": max(18.0, best * (1 - loss)), "source": source, "loss": loss, "before": best}
+
+    # ----- cycling and swimming -----
+
+    def ride_speed(self) -> float:
+        rides = [s for s in sessions() if s["sport"] == "bike" and s["km"] >= 10]
+        told = (self.known.get("bike") or {}).get("speed")
+        return min(38.0, max(14.0, told or _median([s["km"] / s["min"] * 60 for s in rides[-30:]]) or 24.0))
+
+    def swim_pace(self) -> float:
+        """Seconds per 100 m of a normal training swim, breaks included."""
+        swims = [s for s in sessions() if s["sport"] == "swim" and s["km"] >= .3]
+        told = (self.known.get("swim") or {}).get("pace")
+        return min(300.0, max(80.0, told or _median([s["min"] * 6 / s["km"] for s in swims[-20:]]) or 165.0))
+
+
+def facts(weeks: int = 6) -> dict[str, Any]:
+    """What the recorded sessions say about the last weeks, to be confirmed when a plan is made."""
+    me, today = Athlete(), dt.date.today()
+    first = me.now - weeks * WEEK
+    recent = [s for s in sessions() if s["day"] >= first]
+    span = max(1.0, (today - first).days / 7)
+    out: dict[str, Any] = {"any": bool(sessions())}
+    for sport in ("run", "bike", "swim"):
+        mine = [s for s in recent if s["sport"] == sport]
+        amount = lambda s: s["km"] * 1000 if sport == "swim" else s["min"]
+        off, back = me.off(sport, me.now)
+        out[sport] = {"n": round(len(mine) / span, 1), "load": round(sum(map(amount, mine)) / span), "long": round(max(map(amount, mine), default=0)),
+                      "km": round(sum(s["km"] for s in mine) / span, 1), "long_km": round(max((s["km"] for s in mine), default=0), 1),
+                      "usual": round(me.usual(sport, me.now)), "break": off if back == 0 and off >= 2 else 0}
+    pace, fit = me.easy_pace(), me.fitness()
+    out["run"]["pace"] = round(pace) if pace else None
+    out["race"] = {"km": 10, "s": round(analytics.vdot_race_time(fit["before"], 10))} if fit["source"] == "race" else None
+    ftp, sure = power()
+    out["bike"].update(ftp=ftp, ftp_sure=sure, speed=round(me.ride_speed()))
+    out["swim"]["pace"] = round(me.swim_pace())
+    out["strength"] = round(len(db.get_activities("strength", since=first.isoformat())) / span, 1)
+    return out

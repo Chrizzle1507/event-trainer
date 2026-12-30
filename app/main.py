@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, db, focus, garmin_sync, i18n, nights, suggestions
+from . import analytics, db, focus, garmin_sync, i18n, nights, outlook, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
 
@@ -168,7 +168,7 @@ class EventIn(BaseModel):
     target_distance_km: float
     goal_time_s: float | None = None
     notes: str | None = None
-    config: dict[str, Any] | None = None   # {sessions:{...}, quality, long, weekly_hours}
+    config: dict[str, Any] | None = None   # {sessions, rest_days, long_day, profile}, see outlook.setup()
 
 
 # ---------- status / auth ----------
@@ -598,22 +598,47 @@ def events() -> list[dict[str, Any]]:
     return db.get_events()
 
 
+def _check(body: EventIn) -> dict[str, Any]:
+    """Refuses typing errors and completes the setup of a new plan."""
+    profile = (body.config or {}).get("profile") or {}
+    if wrong := outlook.refuse(body.sport, body.target_distance_km, body.date, body.goal_time_s, profile.get("legs")):
+        raise HTTPException(status_code=400, detail=i18n.localize(wrong, language()))
+    return outlook.setup(body.sport, body.target_distance_km, body.goal_time_s, body.config)
+
+
+@app.get("/api/plan-facts")
+@cached
+def plan_facts() -> dict[str, Any]:
+    """What your recorded sessions say about you, to be confirmed when a plan is made."""
+    return outlook.facts()
+
+
+@app.post("/api/plan-setup")
+def plan_setup(body: EventIn) -> dict[str, Any]:
+    """The recommended week for this event and these answers."""
+    return _check(body)
+
+
+@app.post("/api/plan-draft")
+@spoken
+def plan_draft(body: EventIn) -> dict[str, Any]:
+    """The plan as it would be. Nothing is saved."""
+    ev = {"id": None, "name": body.name or tr("Race day"), "date": body.date, "sport": body.sport, "target_distance_km": body.target_distance_km,
+          "goal_time_s": body.goal_time_s, "config": _check(body)}
+    return suggestions.plan_overview(draft=ev)
+
+
 @app.post("/api/events")
 def create_event(body: EventIn) -> dict[str, Any]:
-    import datetime as dt
-    eid = db.add_event(body.name, body.date, body.sport,
-                       body.target_distance_km, body.goal_time_s, body.notes, body.config)
+    config = _check(body)
+    eid = db.add_event(body.name, body.date, body.sport, body.target_distance_km, body.goal_time_s, body.notes, config)
     db.clear_overrides_since(dt.date.today().isoformat())   # fresh plan, no stale edits
     return {"id": eid}
 
 
-DEFAULT_WEEK_CONFIG = {"sessions": {"run": 2, "bike": 2, "swim": 1, "strength": 1},
-                       "quality": 1, "long": 1, "weekly_hours": 8, "focus": focus.DEFAULT}
-
-
 @app.get("/api/week-config")
 def get_week_config() -> dict[str, Any]:
-    return db.get_setting("week_config") or DEFAULT_WEEK_CONFIG
+    return db.get_setting("week_config") or focus.usual_week()
 
 
 @app.post("/api/week-config")
@@ -636,15 +661,14 @@ def focus_overview() -> dict[str, Any]:
 
 @app.put("/api/events/{event_id}/config")
 def update_event_config(event_id: int, body: dict[str, Any]) -> dict[str, Any]:
-    """Edit an existing event's weekly setup. The plan anchor (start date + start
-    volume) is kept so phases / recovery weeks don't move; stale automatic
-    reshuffles are dropped (your own day edits stay)."""
-    import datetime as dt
+    """Edit an existing event's weekly setup. Your answers from the start are kept, so phases and recovery weeks do not
+    move. Stale automatic reshuffles are dropped (your own day edits stay)."""
     ev = db.get_event(event_id)
     if not ev:
         raise HTTPException(status_code=404, detail=tr("Event not found"))
     old = ev.get("config") or {}
-    new = {**body, **{k: old[k] for k in ("plan_start", "start_km") if k in old}}
+    profile = {**(old.get("profile") or {}), **(body.get("profile") or {})}
+    new = {**body, **({"profile": profile} if profile else {}), **{k: old[k] for k in ("plan_start",) if k in old and not profile}}
     db.set_event_config(event_id, new)
     db.clear_auto_overrides_since(dt.date.today().isoformat())
     return {"status": "ok", "config": new}

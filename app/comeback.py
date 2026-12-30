@@ -6,14 +6,12 @@ Long run: at most about 10 % more than the longest one of the last 30 days (Fran
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
 
 from . import db
 from .i18n import day as short_day, tr
 
+STARTER = 7                                             # so many sessions in eight weeks before the first hard one
 BREAK = 14                                              # days without training that count as a break
-GROWTH = {"run": (1.10, 1.0), "bike": (1.25, 10.0)}     # the long session may grow by this factor, at least by so many km
-FIRST = {"run": 8, "bike": 40}                          # the first long one when nothing recent is known
 BIKE_KMH = 28                                           # indoor rides often have no distance
 
 Days = list[tuple[dt.date, float]]
@@ -58,27 +56,18 @@ def easy_until(days: Days, monday: dt.date) -> tuple[int, dt.date] | None:
 def easy_sports(hist: dict[str, Days], monday: dt.date) -> dict[str, tuple[int, dt.date]]:
     """Sports without hard sessions in that week. Legs forget running even if you kept cycling, the bike only needs any training."""
     found = {"run": easy_until(hist["run"], monday), "bike": easy_until(hist["any"], monday)}
+    today = dt.date.today()
+    ahead = max(0, (monday - today).days / 7)
+    for sport, days in (("run", hist["run"]), ("bike", hist["any"])):       # new to it: first a few weeks of easy ones
+        count = sum(1 for d, _ in days if (today - d).days <= 56) + 2 * ahead
+        if not found[sport] and count < STARTER:
+            found[sport] = (0, monday + dt.timedelta(weeks=max(1, round((STARTER - count) / 2))))
     return {s: x for s, x in found.items() if x}
 
 
-def longest(days: Days, monday: dt.date, back: int = 30) -> float:
-    return max((km for d, km in days if monday - dt.timedelta(days=back) <= d < monday), default=0.0)
-
-
-def long_limit(sport: str, days: Days, ahead: Days, monday: dt.date, easy: bool) -> float | None:
-    """The longest session that is sensible in the week of `monday`. `ahead` holds the long ones planned
-    before it. None = nothing is known about this sport yet."""
-    if not days:
-        return None
-    known = longest(days + ahead, monday)
-    restart = longest(days, monday, 120) * .5 or FIRST[sport]
-    if not known:
-        return restart
-    factor, step = GROWTH[sport]
-    return max(known * .7, restart) if easy else max(known * factor, known + step, restart)
-
-
 def text(easy: dict[str, tuple[int, dt.date]]) -> str | None:
+    if any(off == 0 for off, _ in easy.values()):
+        return tr("Your body needs a base first, so all sessions stay easy for now. Hard ones come after about four weeks of regular training.")
     if "bike" in easy:
         off, end = easy["bike"]
         return tr("You had a break of {days} days, so training starts again easy. Hard sessions come back on {date}.", days=off, date=short_day(end))

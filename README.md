@@ -12,11 +12,13 @@ The interface speaks English and German (switch it in the settings).
 ## What it does
 
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
-- **Plan**: week by week up to a run, ride or triathlon, with a check of your goal time, a race-day plan
-  and an easy way back in the days after the race. 5 and 10 km, half marathon and marathon get their own sessions.
-  Notes tell you about weak points of a plan, for example too few runs or too little time
-- **What you really did counts**: the long run grows by about 10 % over your longest run of the last 30 days, and
-  after a break of two weeks or more training starts again easy
+- **Plan**: week by week up to a run, a triathlon or a ride, made in four steps: your goal, where you stand
+  (filled in from your recorded training), your time per day, a preview. From the first 5 km with walking breaks
+  to a fast marathon or a long-distance triathlon
+- **An honest answer to your goal**: what your training points to today, what is realistic on race day, and what to
+  aim for instead if the time is too short or the goal too fast. The decision stays yours
+- **What you really did counts**: every week is calculated from the weeks before it. Missed sessions are not caught
+  up, and after a break or an injury training starts again short and easy
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
@@ -68,8 +70,8 @@ If something breaks, please open an issue.
 
 1. Open the **settings** (top right) and sign in to Garmin. If you use two-factor sign-in, the app asks for the code.
 2. Use **Reload an older period** to load your history. More history makes the estimates better.
-3. Go to **Plan** and add an event with distance, date and, if you like, a goal time.
-4. Set how many runs, rides, swims, strength sessions and rest days you want per week.
+3. Go to **Plan** and add an event. The app recommends how many runs, rides, swims and strength sessions fit your
+   goal, your level and your days. You can change everything, also later.
 
 New activities are loaded with the button at the top right.
 
@@ -124,8 +126,10 @@ app/
   suggestions.py   today, the week and the full plan, reshuffling, hints
   workouts.py      the sessions themselves, with paces, watts and exercises
   comeback.py      long runs and breaks: what you really trained
-  checks.py        notes on weak points of a plan
-  planner.py       phases, weekly volume, recovery weeks
+  athlete.py       what your recorded sessions say about you: volume, breaks, fitness, watts
+  coach.py         the season: how much each week, which sessions, on which day
+  library.py       all sessions with their steps, used for the texts and for the watch
+  outlook.py       is the goal realistic, notes on weak points, recommended week, race day
   focus.py         training without an event
   recovery.py      the days after a race
   race.py          goal check and race-day plan

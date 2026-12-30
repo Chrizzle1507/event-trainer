@@ -48,6 +48,20 @@ def key(cfg: dict[str, Any] | None) -> str:
     return k if k in FOCUS else DEFAULT
 
 
+def usual_week() -> dict[str, Any]:
+    """The week somebody trains anyway. It is used until you set up one of your own."""
+    from .athlete import facts
+    known = facts(8)
+    n = {s: min(5, round(known[s]["n"] + .15)) for s in ("run", "bike", "swim")}
+    if not any(n.values()):
+        n["run"] = 3
+    if n["run"] == 1 and not n["bike"]:
+        n["run"] = 2
+    n["strength"] = 1
+    return {"sessions": n, "rest_days": max(1, min(4, 7 - n["run"] - n["bike"] - n["swim"] - 1)), "long_day": 6,
+            "focus": "ftp" if n["bike"] and not n["run"] else "run" if not n["bike"] else DEFAULT}
+
+
 def goal(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Stands in for the event as long as there is none."""
     k = key(cfg)

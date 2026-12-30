@@ -32,12 +32,12 @@ function paceSecPerKm(a) { const km = (a.distance_m || 0) / 1000, d = a.duration
 function paceStr(a) {
   const m = a.distance_m || 0, d = a.duration_s || 0;
   if (m < 30 || !d) return "–";
-  if (a.sport === "swim") { const p = d / (m / 100); return `${~~(p / 60)}:${pad(Math.round(p % 60))}/100m`; }
+  if (a.sport === "swim") { return `${fmtPaceS(d / (m / 100))}/100m`; }
   if (a.sport === "bike") return (m / 1000 / (d / 3600)).toFixed(1) + " km/h";
   if (a.sport === "strength" || a.sport === "other") return "–";
-  const p = d / (m / 1000); return `${~~(p / 60)}:${pad(Math.round(p % 60))}/km`;
+  return `${fmtPaceS(d / (m / 1000))}/km`;
 }
-function fmtPaceS(s) { return `${~~(s / 60)}:${pad(Math.round(s % 60))}`; }
+function fmtPaceS(s) { s = Math.round(s); return `${~~(s / 60)}:${pad(s % 60)}`; }
 
 // ---------- shared bits ----------
 const ic = name => `<svg class="ic" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1055,75 +1055,55 @@ function focusText(cfg) {
   return (none ? `<span class="cap-warn">${f === "ftp" ? T`This focus needs at least one ride a week.` : T`This focus needs at least one run a week.`}</span>` : FOCUS[f][1])
     + " " + T`Three weeks build up, the fourth is easier. A session only gets harder once you have completed the last one.`;
 }
-// opts.event → show the run ramp; opts.weeks → plan weeks for the "from week" picker
+// opts.focus: the week without an event, opts.days: minutes per day of an event plan
 function cfgEditorHTML(cfg, opts = {}) {
   const row = (k, label, min, max, val) => `<label class="cfg-row">${label}: <b>${val}</b>
     <input type="range" min="${min}" max="${max}" value="${val}" data-cfg="${k}"
       oninput="this.parentElement.querySelector('b').textContent=this.value; cfgCapacity(this)"></label>`;
-  const s = cfg.sessions || {};
-  const ld = +(cfg.long_day ?? 6);
-  let html = (opts.focus ? `<label class="cfg-row cfg-focus">${T`Focus`}<select data-cfg="focus" onchange="cfgCapacity(this)">${Object.entries(FOCUS).map(([k, f]) =>
-      `<option value="${k}" ${k === (cfg.focus || "fit") ? "selected" : ""}>${f[0]}</option>`).join("")}</select></label>` : "") + row("hours", T`Hours per week`, 3, 20, cfg.weekly_hours ?? 8)
-    + row("run", T`Runs`, 0, 6, s.run ?? 2)
-    + row("bike", T`Cycling`, 0, 6, s.bike ?? 2)
-    + row("swim", T`Swimming`, 0, 4, s.swim ?? 1)
-    + row("strength", T`Strength`, 0, 2, Math.min(2, s.strength ?? 1))
-    + row("rest", T`Rest days`, 1, 4, cfg.rest_days ?? 1)
-    + `<label class="cfg-row">${T`Long run day`}
-        <select data-cfg="long_day"><option value="6" ${ld === 6 ? "selected" : ""}>${T`Sunday`}</option>
-          <option value="5" ${ld === 5 ? "selected" : ""}>${T`Saturday`}</option></select></label>`;
-  if (opts.event) {
-    const to = +(cfg.run_ramp_to || 0), frm = String(cfg.run_ramp_from || "build");
-    const opt = (v, t) => `<option value="${v}" ${frm === String(v) ? "selected" : ""}>${t}</option>`;
-    html += `<label class="cfg-row">${T`Runs later`}: <b>${to > (s.run ?? 0) ? to : T`none`}</b>
-        <input type="range" min="0" max="6" value="${to}" data-cfg="ramp_to"
-          oninput="const r=+this.closest('.cfg-grid').querySelector('[data-cfg=run]').value;
-                   this.parentElement.querySelector('b').textContent=(+this.value>r?this.value:tx('none')); cfgCapacity(this)"></label>
-      <label class="cfg-row">${T`More runs from`}
-        <select data-cfg="ramp_from" onchange="cfgCapacity(this)">${opt("build", T`Start of the build phase`)}${opt("peak", T`Start of the peak phase`)}
-          ${(opts.weeks || []).map(w => opt(w.week, T`Week ${w.week} · ${fmtDateShort(w.date)} · ${w.phase}${w.deload ? T` · recovery` : ""}`)).join("")}</select></label>`;
-  }
-  return html + `<div class="cfg-cap" data-cap>${capacityText(cfg, opts.event)}</div>
-    <div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`Each week the plan has one hard run and, if you cycle, one hard session on the trainer. In recovery weeks the hard run is left out. Strength once a week means one big session of at least 45 min on its own day. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
+  const s = cfg.sessions || {}, days = cfg.profile?.days;
+  return (opts.focus ? `<label class="cfg-row cfg-focus">${T`Focus`}<select data-cfg="focus" onchange="cfgCapacity(this)">${Object.entries(FOCUS).map(([k, f]) =>
+      `<option value="${k}" ${k === (cfg.focus || "fit") ? "selected" : ""}>${f[0]}</option>`).join("")}</select></label>` : "")
+    + row("run", T`Runs`, 0, 7, s.run ?? 2) + row("bike", T`Cycling`, 0, 6, s.bike ?? 2) + row("swim", T`Swimming`, 0, 5, s.swim ?? 1)
+    + row("strength", T`Strength`, 0, 2, Math.min(2, s.strength ?? 1)) + row("rest", T`Rest days`, 1, 5, cfg.rest_days ?? 1)
+    + `<label class="cfg-row">${T`Day of the long session`}<select data-cfg="long_day">${options(DAYS.map((d, i) => [i, d]).slice(opts.focus ? 5 : 0), cfg.long_day ?? 6)}</select></label>`
+    + (days ? `<div class="cfg-note"><b>${T`Time per day`}</b><div class="wiz-days">${DAYS.map((d, i) => `<label>${d}<select data-cfgday="${i}">${options(DAY_MIN.map(m => [m, minText(m)]), days[i] || 0)}</select></label>`).join("")}</div></div>` : "")
+    + (opts.focus ? `<div class="cfg-cap" data-cap>${capacityText(cfg)}</div>` : "")
+    + `<div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`The number of hard sessions follows from your goal, your level and the number of sessions. Strength once a week means one big session of at least 45 min. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
 }
 // what fits into the week — and what silently falls off if it doesn't
-function capacityText(cfg, isEvent) {
+function capacityText(cfg) {
   const s = cfg.sessions || {};
   const train = 7 - (cfg.rest_days ?? 1);
-  const check = (runs, label) => {
+  const check = runs => {
     const own = runs + (s.bike || 0) + (s.swim || 0), total = own + Math.min(1, s.strength || 0);   // small strength needs no day
-    if (own === train && total > train) return `<span class="cap-ok">${label}${T`${own} sessions fit on ${train} training days. Big strength is added as a second session.`}</span>`;
-    if (total <= train) return `<span class="cap-ok">${label}${T`${total} sessions fit on ${train} training days.`}</span>`;
+    if (own === train && total > train) return `<span class="cap-ok">${T`${own} sessions fit on ${train} training days. Big strength is added as a second session.`}</span>`;
+    if (total <= train) return `<span class="cap-ok">${T`${total} sessions fit on ${train} training days.`}</span>`;
     const order = [...Array(s.swim || 0).fill(T`Swimming`),
       ...Array(Math.max(0, (s.bike || 0) - 1)).fill(T`easy ride`), ...Array(Math.max(0, runs - 2)).fill(T`easy run`)];
     const drop = order.slice(0, own - train);
-    return `<span class="cap-warn">${label}${T`${own} sessions are too many for ${train} training days. This will be dropped: <b>${drop.join(", ") || T`one session`}</b>. One rest day less and it fits.`}</span>`;
+    return `<span class="cap-warn">${T`${own} sessions are too many for ${train} training days. This will be dropped: <b>${drop.join(", ") || T`one session`}</b>. One rest day less and it fits.`}</span>`;
   };
-  let out = check(s.run || 0, "");
-  const to = +(cfg.run_ramp_to || 0);
-  if (isEvent && to > (s.run || 0)) out += `<br>${check(to, T`after the increase (${to} runs): `)}`;
-  return out;
+  return check(s.run || 0);
 }
 function cfgCapacity(el) {
   const box = el.closest(".cfg-grid");
   if (!box) return;
   const c = readCfg(box), cap = box.querySelector("[data-cap]");
-  if (cap) cap.innerHTML = capacityText(c, !!box.querySelector('[data-cfg="ramp_to"]'));
+  if (cap) cap.innerHTML = capacityText(c);
   if (c.focus) box.querySelector("[data-note]").innerHTML = focusText(c);
 }
 function readCfg(container) {
   const g = k => { const el = container.querySelector(`[data-cfg="${k}"]`); return el ? el.value : null; };
   const cfg = { sessions: { run: +g("run"), bike: +g("bike"), swim: +g("swim"), strength: +g("strength") },
-                long: 1, weekly_hours: +g("hours"), rest_days: +g("rest"), long_day: +(g("long_day") || 6) };
+                rest_days: +g("rest"), long_day: +(g("long_day") ?? 6) };
   if (g("focus")) cfg.focus = g("focus");
-  const to = +(g("ramp_to") || 0);
-  if (to > cfg.sessions.run) { cfg.run_ramp_to = to; cfg.run_ramp_from = g("ramp_from") || "build"; }
+  const days = $$("[data-cfgday]", container);
+  if (days.length) cfg.profile = { days: Object.fromEntries(days.map(el => [el.dataset.cfgday, +el.value])) };
   return cfg;
 }
 async function initConfigEditors() {
   const cfg = await api("/api/week-config");
   $("#weekCfgEditor").innerHTML = cfgEditorHTML(cfg, { focus: true });
-  $("#eventCfgEditor").innerHTML = cfgEditorHTML(cfg, { event: true });
 }
 $("#saveWeekCfg").onclick = async () => {
   const msg = $("#weekCfgMsg");
@@ -1131,40 +1111,151 @@ $("#saveWeekCfg").onclick = async () => {
   msg.className = "msg inline ok"; msg.textContent = T`Saved.`;
   loadDashboard(); loadEvents();
 };
-function setDistFromPreset(sel) {
-  const v = $(sel).value;
-  if (v === "custom") { $("#distWrap").classList.remove("hidden"); $("#distWrap input").required = true; }
-  else { $("#distWrap input").value = v; $("#distWrap input").required = false; $("#distWrap").classList.add("hidden"); }
+// ---------- a new plan, step by step ----------
+const RUN_KM = [[5, "5 km"], [10, "10 km"], [21.0975, T`Half marathon`], [42.195, "Marathon"], [0, T`Other …`]];
+const TRI_KM = [[5, T`Sprint (0.75 / 20 / 5 km)`], [10, T`Olympic (1.5 / 40 / 10 km)`], [21.0975, T`Middle distance (1.9 / 90 / 21.1 km)`], [42.195, T`Long distance (3.8 / 180 / 42.2 km)`]];
+const DAYS = [T`Monday`, T`Tuesday`, T`Wednesday`, T`Thursday`, T`Friday`, T`Saturday`, T`Sunday`];
+const DAY_MIN = [0, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300, 360];
+const options = (xs, sel) => xs.map(([v, t]) => `<option value="${v}" ${+v === +sel ? "selected" : ""}>${t}</option>`).join("");
+const minText = m => !m ? T`no time` : m < 90 ? T`${m} min` : `${num(m / 60)} h`;
+let wiz = null, facts = null;
+
+async function openWizard() {
+  facts = await api("/api/plan-facts");
+  wiz ||= { step: 1, sport: "run", preset: 10, km: "", name: "", date: "", timed: false, time: "", climb: "", legs: {}, known: {}, race_km: 10, race: "", nonstop: null, swim: null,
+            hurt: false, slow: false, minor: false, days: null, long_day: null, sessions: null };
+  drawWizard();
 }
-function updateEventForm() {
-  const sp = $("#eventSport").value;
-  $("#triPresetWrap").classList.toggle("hidden", sp !== "tri");
-  $("#runPresetWrap").classList.toggle("hidden", sp !== "run");
-  if (sp === "tri") setDistFromPreset("#triPreset");
-  else if (sp === "run") setDistFromPreset("#runPreset");
-  else { $("#distWrap").classList.remove("hidden"); $("#distWrap input").required = true; }  // bike: manual
+const wizKm = () => wiz.sport === "bike" || (wiz.sport === "run" && !+wiz.preset) ? parseFloat(String(wiz.km).replace(",", ".")) : +wiz.preset;
+const wizSports = () => ({ run: ["run"], bike: ["bike"], tri: ["swim", "bike", "run"] })[wiz.sport];
+// the longest session a race of that size needs, so nobody starts with days that are too short
+function wizDays() {
+  const km = wizKm() || 10, long = wiz.sport === "run" ? (km < 12 ? 90 : km < 30 ? 120 : 180) : wiz.sport === "bike" ? (km < 80 ? 180 : 300) : km < 15 ? 150 : km < 30 ? 240 : 360;
+  return { 0: 60, 1: 60, 2: 60, 3: 60, 4: 60, 5: Math.min(120, long), 6: long };
 }
-$("#eventSport").onchange = updateEventForm;
-$("#runPreset").onchange = () => setDistFromPreset("#runPreset");
-$("#triPreset").onchange = () => setDistFromPreset("#triPreset");
-updateEventForm();
+function wizBody(withWeek) {
+  const w = wiz, profile = { days: w.days || wizDays(), slow: w.slow, hurt: w.hurt, minor: w.minor };
+  if (Object.keys(w.known).length) profile.known = w.known;
+  if (parseHMS(w.race)) profile.race = { km: +w.race_km, s: parseHMS(w.race) };
+  if (w.nonstop != null) profile.nonstop = +w.nonstop;
+  if (w.sport === "tri" && w.swim != null) profile.swim_nonstop = +w.swim;
+  if (w.sport !== "run" && parseFloat(w.climb)) profile.climb = parseFloat(w.climb);
+  const legs = Object.fromEntries(Object.entries(w.legs).map(([k, v]) => [k, parseHMS(v)]).filter(x => x[1]));
+  if (w.sport === "tri" && Object.keys(legs).length) profile.legs = legs;
+  const config = { profile };
+  if (withWeek && w.sessions) Object.assign(config, { sessions: w.sessions, rest_days: w.rest_days, long_day: w.long_day });
+  return { name: w.name, date: w.date, sport: w.sport, target_distance_km: wizKm(), goal_time_s: w.timed ? parseHMS(w.time) : null, config };
+}
+const wizStep = (n, title, body, next) => `<p class="wiz-no muted">${T`Step ${n} of 4`}</p><h3>${title}</h3>${body}<p class="msg err hidden" id="wizErr" role="alert"></p>
+  <div class="wiz-nav">${n > 1 ? `<button type="button" class="ghost" onclick="wizGo(-1)">${T`Back`}</button>` : ""}<button type="submit">${next}</button></div>`;
+const check = (k, text, note) => `<label class="wiz-check"><input type="checkbox" data-w="${k}" ${wiz[k] ? "checked" : ""} /><span>${text}<small>${note}</small></span></label>`;
+
+function wizGoal() {
+  const w = wiz, tri = w.sport === "tri", other = w.sport === "bike" || (w.sport === "run" && !+w.preset);
+  const leg = (k, t) => `<label>${t}<input data-leg="${k}" value="${esc(w.legs[k] || "")}" placeholder="h:mm:ss" /></label>`;
+  return wizStep(1, T`What are you training for?`, `<div class="form-grid">
+      <label>${T`Name`}<input data-w="name" required value="${esc(w.name)}" placeholder="${T`e.g. Berlin Half Marathon`}" /></label>
+      <label>${T`Date`}<input data-w="date" type="date" required value="${w.date}" /></label>
+      <label>${T`Sport`}<select data-w="sport" data-redraw><option value="run" ${w.sport === "run" ? "selected" : ""}>${T`Running`}</option><option value="tri" ${tri ? "selected" : ""}>Triathlon</option><option value="bike" ${w.sport === "bike" ? "selected" : ""}>${T`Cycling`}</option></select></label>
+      ${w.sport !== "bike" ? `<label>${T`Distance`}<select data-w="preset" data-redraw>${options(tri ? TRI_KM : RUN_KM, w.preset)}</select></label>` : ""}
+      ${other ? `<label>${T`Distance in km`}<input data-w="km" required inputmode="decimal" value="${esc(w.km)}" /></label>` : ""}
+      ${w.sport !== "run" ? `<label>${T`Climbing on the bike in m (optional)`}<input data-w="climb" type="number" min="0" max="8000" value="${esc(w.climb)}" /></label>` : ""}
+      <label>${T`Your goal`}<select data-w="timed" data-redraw><option value="">${T`Finish it well`}</option><option value="1" ${w.timed ? "selected" : ""}>${T`Reach a certain time`}</option></select></label>
+      ${w.timed ? `<label>${T`Goal time`}<input data-w="time" ${tri ? "" : "required"} value="${esc(w.time)}" placeholder="h:mm:ss" /></label>` : ""}</div>
+    ${tri && w.timed ? `<p class="muted">${T`Goals for the single parts, if you have any:`}</p><div class="form-grid">${leg("swim", T`Swimming`)}${leg("bike", T`Cycling`)}${leg("run", T`Running`)}</div>` : ""}`, T`Continue`);
+}
+function wizLevel() {
+  const w = wiz, sports = wizSports(), beginner = sports.includes("run") && (w.known.run?.long ?? facts.run.long) < 35;
+  const line = s => { const f = { ...facts[s], ...w.known[s] }, unit = s === "swim" ? "m" : "min";
+    const box = (k, t, step) => `<label>${t}<input type="number" min="0" step="${step}" data-known="${s}.${k}" value="${f[k] || 0}" /></label>`;
+    return `<fieldset class="wiz-sport"><legend>${sportIcon(s, "easy")}${SPORT_LABEL[s]}</legend>${box("n", T`Times per week`, .1)}${box("load", T`Per week in ${unit}`, 1)}${box("long", T`Longest in ${unit}`, 1)}</fieldset>`; };
+  const race = facts.race && !w.race ? `<p class="muted">${T`Your runs so far point to about ${fmtHMS(facts.race.s)} over 10 km. A better race result can be entered here.`}</p>` : "";
+  return wizStep(2, T`Where do you stand?`, `<p class="muted">${facts.any ? T`This is your average of the last six weeks from the recorded sessions. Change what is not right.` : T`No training is recorded yet, so tell the app what you did in the last six weeks. An estimate is enough.`}</p>
+    ${sports.map(line).join("")}
+    ${sports.includes("run") ? `<div class="form-grid">${beginner ? `<label>${T`How long can you run without walking?`}<select data-w="nonstop">${options([[1, T`Hardly at all`], [5, T`About 5 min`], [10, T`About 10 min`], [20, T`About 20 min`], [30, T`30 min or more`]], w.nonstop ?? (facts.run.long ? 10 : 1))}</select></label>` : ""}
+      <label>${T`A race or fast run from the last months (optional)`}<select data-w="race_km">${options(RUN_KM.slice(0, 4), w.race_km)}</select></label><label>${T`Your time`}<input data-w="race" value="${esc(w.race)}" placeholder="h:mm:ss" /></label></div>${race}` : ""}
+    ${w.sport === "tri" ? `<div class="form-grid"><label>${T`How far can you swim crawl without a break?`}<select data-w="swim">${options([[0, T`I cannot swim crawl yet`], [50, "50 m"], [100, "100 m"], [200, "200 m"], [400, "400 m"], [800, "800 m"], [1500, T`1500 m or more`]], w.swim ?? (facts.swim.long >= 1500 ? 800 : facts.swim.long ? 200 : 50))}</select></label></div>` : ""}
+    ${check("hurt", T`I am coming back from an injury or illness`, T`The first three weeks stay easy.`)}
+    ${check("slow", T`I need more time to recover`, T`For example from about 50 on, with little sleep or a stressful job. Growth is slower and every third week is easier.`)}
+    ${check("minor", T`This is only a stop on the way to a bigger event`, T`The plan for the later event stays in charge, with an easier week around this one.`)}`, T`Continue`);
+}
+const stepper = (k, label) => `<div class="wiz-step"><span>${label}</span><button type="button" class="ghost sm" aria-label="${T`Less`}" onclick="wizCount('${k}', -1)">−</button><b>${wiz.sessions[k]}</b><button type="button" class="ghost sm" aria-label="${T`More`}" onclick="wizCount('${k}', 1)">+</button></div>`;
+function wizWeek() {
+  const w = wiz, n = w.sessions, free = Object.values(w.days).filter(x => +x).length, all = n.run + n.bike + n.swim;
+  return wizStep(3, T`How much time do you have?`, `<p class="muted">${T`Time per day, without changing and showering. The longest day gets the long session.`}</p>
+    <div class="wiz-days">${DAYS.map((d, i) => `<label>${d}<select data-day="${i}">${options(DAY_MIN.map(m => [m, minText(m)]), w.days[i])}</select></label>`).join("")}</div>
+    <h4>${T`Sessions per week`}</h4><p class="muted">${w.own ? T`Your own choice. The recommendation was ${w.advice.run} × running, ${w.advice.bike} × cycling, ${w.advice.swim} × swimming.` : T`Recommended for your goal, your level and your days. You can change it.`}</p>
+    <div class="wiz-counts">${stepper("run", T`Running`)}${stepper("bike", T`Cycling`)}${stepper("swim", T`Swimming`)}${stepper("strength", T`Strength`)}</div>
+    ${all > free ? `<p class="cap-warn">${T`${all} sessions on ${free} days: some days get two sessions, and what does not fit is left out.`}</p>` : ""}`, T`Show the plan`);
+}
+function wizPreview() {
+  const p = wiz.plan, rec = p.recommendation, maxH = Math.max(...p.weeks.map(x => x.hours)), first = p.weeks.find(x => x.sessions_list.some(s => !s.rest && !s.before)) || p.weeks[0];
+  return wizStep(4, T`This is your plan`, `${rec ? `<p class="wiz-verdict verdict ${rec.level}">${rec.verdict}</p><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul>` : ""}
+    ${p.checks.length ? `<h4>${T`Good to know`}</h4><ul class="plain-list">${p.checks.map(x => `<li>${esc(x.text)}</li>`).join("")}</ul>` : ""}
+    <h4>${T`The weeks`}</h4><div class="wiz-bars" role="img" aria-label="${T`${p.weeks.length} weeks, up to ${num(maxH)} h per week`}">${p.weeks.map(x => `<i class="${x.deload ? "easy" : ""}" style="height:${Math.max(4, x.hours / maxH * 100).toFixed(0)}%" title="${T`Week ${x.week}`}: ${num(x.hours)} h${x.long ? `, ${num(x.long.km)} km` : ""}"></i>`).join("")}</div>
+    <p class="muted">${T`${p.weeks.length} weeks, up to ${num(maxH)} h per week`}</p>
+    <h4>${T`Week ${first.week}`}</h4><div class="stop-days wiz-first">${first.sessions_list.filter(s => !s.rest && !s.before).map(s => `<div class="sess"><span class="dow">${s.second ? "" : s.day}</span>${sportIcon(s.sport, s.kind)}<div><b>${esc(shortTitle(s))}</b> <span class="muted">${[s.dist, s.dur].filter(Boolean).join(", ")}</span><p>${cap(s.text || "")}</p></div></div>`).join("")}</div>`, T`Create event`);
+}
+function drawWizard() {
+  $("#wizard").innerHTML = [wizGoal, wizLevel, wizWeek, wizPreview][wiz.step - 1]();
+}
+function wizRead() {
+  $$("#wizard [data-w]").forEach(el => wiz[el.dataset.w] = el.type === "checkbox" ? el.checked : el.dataset.w === "timed" ? !!el.value : el.value.trim());
+  $$("#wizard [data-leg]").forEach(el => wiz.legs[el.dataset.leg] = el.value.trim());
+  $$("#wizard [data-known]").forEach(el => { const [s, k] = el.dataset.known.split("."), v = +el.value || 0;
+    if (v !== (wiz.known[s]?.[k] ?? facts[s][k] ?? 0)) wiz.known[s] = { n: facts[s].n, load: facts[s].load, long: facts[s].long, ...wiz.known[s], [k]: v }; });
+  $$("#wizard [data-day]").forEach(el => wiz.days[el.dataset.day] = +el.value);
+}
+const wizError = text => { const e = $("#wizErr"); e.textContent = text; e.classList.remove("hidden"); };
+const wizTop = () => $("#newEvent").scrollIntoView({ block: "start" });
+function wizGo(d) { wizRead(); wiz.step += d; drawWizard(); wizTop(); }
+// the recommendation follows the days until you choose the sessions yourself
+async function wizAdvice() {
+  const c = (await api("/api/plan-setup", { method: "POST", body: JSON.stringify(wizBody(false)) }));
+  wiz.advice = c.sessions; wiz.rest_days = c.rest_days; wiz.long_day = c.long_day;
+  if (!wiz.own) wiz.sessions = { ...c.sessions };
+}
+function wizCount(k, d) {
+  wizRead(); const top = { run: 7, bike: 6, swim: 5, strength: 2 }[k];
+  wiz.sessions[k] = Math.max(0, Math.min(top, wiz.sessions[k] + d)); wiz.own = true; drawWizard();
+}
+document.addEventListener("change", async e => {
+  if (!wiz || !e.target.closest("#wizard")) return;
+  if (e.target.dataset.w === "sport") wiz.preset = 10;
+  wizRead();
+  if (e.target.dataset.w === "sport") { wiz.preset = 10; wiz.days = wiz.sessions = null; wiz.own = false; }
+  if (e.target.dataset.w === "preset") { wiz.days = null; wiz.own = false; }
+  if ("redraw" in e.target.dataset) drawWizard();
+  if ("day" in e.target.dataset) { try { await wizAdvice(); drawWizard(); } catch (x) { wizError(x.message); } }
+});
+$("#wizard").onsubmit = async e => {
+  e.preventDefault(); wizRead();
+  const btn = $("#wizard [type=submit]"); btn.disabled = true;
+  try {
+    for (const v of [wiz.timed && wiz.time, wiz.race, ...Object.values(wiz.legs)]) if (v && !parseHMS(v)) throw new Error(T`Please enter times as h:mm:ss, for example 1:45:00.`);
+    if (wiz.step === 4) {
+      const r = await api("/api/events", { method: "POST", body: JSON.stringify(wizBody(true)) });
+      wiz = null; $("#newEvent").open = false;
+      await loadEvents(r.id); scrollTo({ top: 0 }); loadDashboard().catch(() => {});
+      return;
+    }
+    if (wiz.step === 1) await api("/api/plan-setup", { method: "POST", body: JSON.stringify(wizBody(false)) });
+    if (wiz.step === 2) { wiz.days ||= wizDays(); await wizAdvice(); }
+    if (wiz.step === 3) {
+      if (!Object.values(wiz.days).some(x => x)) throw new Error(T`Please keep at least one day free for training.`);
+      wiz.rest_days = Math.max(1, 7 - Object.values(wiz.days).filter(x => x).length, Math.min(wiz.rest_days, 7 - wiz.sessions.run - wiz.sessions.bike));
+      wiz.plan = await api("/api/plan-draft", { method: "POST", body: JSON.stringify(wizBody(true)) });
+    }
+    wiz.step++; drawWizard(); wizTop();
+  } catch (x) { wizError(x.message); btn.disabled = false; }
+};
+$("#newEvent").ontoggle = () => { if ($("#newEvent").open) openWizard().catch(x => toast(x.message)); };
 
 // ---------- events + plan ----------
-$("#eventForm").onsubmit = async e => {
-  e.preventDefault(); const fd = new FormData(e.target);
-  const body = { name: fd.get("name"), date: fd.get("date"), sport: fd.get("sport"),
-    target_distance_km: parseFloat(fd.get("target_distance_km")), goal_time_s: parseHMS(fd.get("goal_time")),
-    config: readCfg($("#eventCfgEditor")) };
-  const r = await api("/api/events", { method: "POST", body: JSON.stringify(body) });
-  e.target.reset(); updateEventForm(); $("#newEvent").open = false;
-  await loadEvents(r.id);
-  scrollTo({ top: 0 });
-  loadDashboard().catch(() => {});
-};
 const daysTo = iso => Math.round((new Date(iso + "T00:00") - new Date().setHours(0, 0, 0, 0)) / 864e5);
 async function loadEvents(showId) {
   const evs = await api("/api/events"), list = $("#eventList");
-  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">${T`No event yet.`}</p>`; $("#weekFold").open = true; return showFocus(); }
+  if (!evs.length) { list.innerHTML = `<p class="muted" style="padding:14px 0">${T`No event yet.`}</p>`; return showFocus(); }
   list.innerHTML = evs.map(ev => { const days = daysTo(ev.date);
     return `<div class="row">${sportIcon(ev.sport === "tri" ? "multi" : ev.sport)}<span class="grow"><b>${esc(ev.name)}</b><br><span class="muted">${fmtDate(ev.date)}, ${days > 0 ? T`in ${days} days` : days ? T`over` : T`today`}</span></span>
       ${evs.length > 1 && days >= 0 ? `<button class="ghost sm" onclick="showPlan(${ev.id}); scrollTo({top:0})">${T`Show plan`}</button>` : ""}<button class="quiet sm" onclick="delEvent(${ev.id}, this)">${T`Delete`}</button></div>`; }).join("");
@@ -1182,7 +1273,7 @@ async function showFocus() {
   if (seq !== planReqSeq) return;
   const now = o.weeks.find(w => w.current), bare = t => t.replace(/^(Rad|Bike) – /, "");
   $("#planView").innerHTML = `<div class="plan-top"><div><h1>${esc(o.name)}</h1>
-      <p class="meta">${o.after ? T`Easy after ${esc(o.after.name)}. The first block starts on ${fmtDateShort(o.start)}` : T`Block ${o.block}, week ${now?.no || 1} of ${o.weeks.length}`}</p></div></div>${o.after ? stagesHTML(o.after.stages) : ""}
+      <p class="meta">${o.after ? T`Easy after ${esc(o.after.name)}. The first block starts on ${fmtDateShort(o.start)}` : T`Block ${o.block}, week ${now?.no || 1} of ${o.weeks.length}`}</p></div><button onclick="$('#newEvent').open = true; wizTop()">${T`Plan for an event`}</button></div>${o.after ? stagesHTML(o.after.stages) : ""}
     <div class="panel"><div class="rows">${o.weeks.map(w => `<div class="row focus-week ${w.past ? "past" : ""}">
       <span class="focus-w"><b>${T`Week ${w.no}`}</b><span class="muted">${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}${w.back ? `, ${T`easy start after the break`}` : w.easy ? `, ${T`easier`}` : ""}</span></span>
       <span class="grow">${w.keys.map(k => `<span class="focus-s">${sportIcon(k.sport, "quality")}<span>${cap(bare(k.title))} <b>${k.step}</b></span>${k.result === "done" ? ic("check") : ""}</span>`).join("")}
@@ -1225,7 +1316,7 @@ async function showPlan(id) {
     const head = w.phase !== phase ? `<div class="phase"><h2>${w.phase}</h2><span class="muted">${n === 1 ? T`1 week` : T`${n} weeks`}</span></div>` : "";
     phase = w.phase;
     const past = p.weeks.findIndex(x => x.current) > i;
-    const key = w.is_race_week ? T`Race week` : w.after ? T`Recovery after ${esc(w.after.name)}` : [w.back ? T`Easy start after the break` : w.deload ? T`Recovery week` : "", w.ramp_start ? T`${w.runs} runs from now on` : "", ...w.key.map(k => k.title.replace(/^(Rad|Bike) – /, "$1: "))].filter(Boolean).join(", ");
+    const key = w.is_race_week ? T`Race week` : w.after ? T`Recovery after ${esc(w.after.name)}` : [w.back ? T`Easy start after the break` : w.deload ? T`Recovery week` : "", ...w.key.map(k => k.title.replace(/^(Rad|Bike) – /, "$1: "))].filter(Boolean).join(", ");
     return `${head}<div class="stop ${past ? "done" : ""} ${w.current ? "current" : ""} ${w.deload ? "deload" : ""}">
       <button class="stop-row" aria-expanded="false" onclick="toggleStop(this)">
         <span class="stop-w"><b>${T`Week ${w.week}`}</b><span>${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}</span></span>
@@ -1242,7 +1333,7 @@ async function showPlan(id) {
     ${checksHTML(p.checks, ev.id)}
     ${racePrepHTML(p.race_prep, false)}
     <details class="fold"><summary>${T`Set up your training week`}</summary>
-      <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
+      <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {})}</div>
       <div><button onclick="saveEventCfg(${ev.id})">${T`Save and replan`}</button><span id="evCfgMsg" class="msg inline"></span></div></details>
     <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
       <div class="terminus${I18N.photos.finish ? "" : " slim"}">${I18N.photos.finish ? `<img src="/static/photo-finish.jpg?v=50" alt="" />` : ""}<div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>
@@ -1270,7 +1361,9 @@ addEventListener("resize", rideLine);
 // race-day plan: splits, gels, carb loading, checklist (open on the dashboard in the last 2 weeks)
 function racePrepHTML(r, open) {
   if (!r) return "";
-  const li = xs => `<ul class="plain-list">${xs.map(x => `<li>${x}</li>`).join("")}</ul>`;
+  const li = xs => xs.length ? `<ul class="plain-list">${xs.map(x => `<li>${x}</li>`).join("")}</ul>` : "";
+  if (r.generic) return `<details class="fold"${open ? " open" : ""}><summary>${T`Race day`}${r.goal ? `: ${r.goal}` : ""}</summary><div class="rp-grid">${r.sections.map(x =>
+    `<div><h3>${x.title}</h3>${x.text ? `<p>${x.text}</p>` : ""}${li(x.items)}</div>`).join("")}</div></details>`;
   return `<details class="fold"${open ? " open" : ""}><summary>${T`Race day: ${r.goal} (${r.pace})`}</summary><div class="rp-grid">
       <div><h3>${T`Pace`}</h3><p>${r.pacing}</p><div class="rp-splits">${r.splits.map(s => `<span>km ${num(s.km)} <b>${s.time}</b></span>`).join("")}</div></div>
       <div><h3>${T`Fuelling`}</h3><p>${r.fueling}</p>${r.gels.length ? `<p>${r.gels.map((g, i) => `${T`Gel ${i + 1}: <b>min ${g.min}</b>, around km ${num(g.km)}`}`).join("<br>")}</p>` : ""}${li(r.loading.map(x => `<b>${x.when}:</b> ${x.what}`))}</div>

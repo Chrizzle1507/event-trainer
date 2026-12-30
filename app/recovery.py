@@ -37,9 +37,10 @@ def after(day: dt.date, events: list[dict[str, Any]] | None = None) -> tuple[dic
     return max(hits, key=lambda x: limits(x[0])[2] - x[1], default=None)
 
 
-def rows(monday: dt.date, plan: dict[int, tuple], sessions: dict[str, int]) -> dict[int, tuple]:
-    """Weekday → session for race days and the days after a race. All other days are left out."""
-    events = db.get_events()
+def rows(monday: dt.date, plan: dict[int, tuple], sessions: dict[str, int], draft: dict[str, Any] | None = None) -> dict[int, tuple]:
+    """Weekday → session for race days and the days after a race. All other days are left out.
+    `draft` = an event that is not saved yet."""
+    events = db.get_events() + ([draft] if draft else [])
     race = {ev["date"]: ev for ev in events}
     out: dict[int, tuple] = {}
     for wd in range(7):

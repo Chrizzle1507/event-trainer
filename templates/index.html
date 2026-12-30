@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/style.css?v=65" />
+  <link rel="stylesheet" href="/static/style.css?v=66" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -119,33 +119,7 @@
     <div class="sec-head"><h2>Events</h2></div>
     <div id="eventList" class="event-list"></div>
     <details class="fold" id="newEvent"><summary>Add an event</summary>
-      <form id="eventForm" class="form">
-        <div class="form-grid">
-          <label>Name<input name="name" required placeholder="e.g. Berlin Half Marathon" /></label>
-          <label>Date<input name="date" type="date" required /></label>
-          <label>Sport<select name="sport" id="eventSport">
-            <option value="run">Running</option><option value="bike">Cycling</option><option value="tri">Triathlon</option>
-          </select></label>
-          <label id="runPresetWrap">Distance<select id="runPreset">
-            <option value="5">5 km</option>
-            <option value="10" selected>10 km</option>
-            <option value="21.0975">Half marathon</option>
-            <option value="42.195">Marathon</option>
-            <option value="custom">Other …</option>
-          </select></label>
-          <label id="triPresetWrap" class="hidden">Distance<select id="triPreset">
-            <option value="5">Sprint (0.75 / 20 / 5 km)</option>
-            <option value="10" selected>Olympic (1.5 / 40 / 10 km)</option>
-            <option value="21.0975">Middle distance (1.9 / 90 / 21.1 km)</option>
-            <option value="42.195">Long distance (3.8 / 180 / 42.2 km)</option>
-          </select></label>
-          <label id="distWrap" class="hidden">Distance in km<input name="target_distance_km" type="number" step="any" placeholder="21.1" /></label>
-          <label>Goal time (optional)<input name="goal_time" placeholder="1:45:00" /></label>
-        </div>
-        <h3>Training week for this event</h3>
-        <div id="eventCfgEditor" class="cfg-grid"></div>
-        <button type="submit">Create event</button>
-      </form>
+      <form id="wizard" class="form"></form>
     </details>
     <details class="fold" id="weekFold"><summary>Training without an event</summary>
       <p class="muted">Used while no event is coming up.</p>
@@ -375,6 +349,6 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/app.js?v=65"></script>
+<script src="/static/app.js?v=66"></script>
 </body>
 </html>
