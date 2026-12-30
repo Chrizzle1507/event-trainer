@@ -1406,13 +1406,14 @@ def build() -> dict[str, Any]:
         # (incl. today) whose only activity is recovery (yoga/mobility) — that counts
         # as the rest day. Once the weekly rest budget is used up, no further rest.
         rest_used = 0
+        started = db.get_setting("started_on") or ""      # days before the first use are neither missed nor rest days
         for i in range(7):
             d = week_monday + dt.timedelta(days=i)
             if d > today:
                 break
             iso = d.isoformat()
             if iso not in day_sum:
-                if d < today:
+                if d < today and iso >= started:
                     rest_used += 1
             elif day_sum[iso].get("recovery_only"):
                 rest_used += 1
@@ -1473,7 +1474,7 @@ def build() -> dict[str, Any]:
             so = seconds.get(iso)
             sec = ((so["kind"], so["sport"], so["title"], so["intensity"]) if so else
                    None if pm[0] == "rest" or pm[1] == "strength" else sec_plan.get(i))
-            if sec and sec[0] == "none":
+            if sec and (sec[0] == "none" or iso < started):
                 sec = None
             r_day, sec_done = _split_done(day_sum[iso], pm, sec, d == today) if done else (None, None)
             done = r_day is not None
@@ -1512,7 +1513,10 @@ def build() -> dict[str, Any]:
                 else:
                     k, sp, tt, inten = adj[d.weekday()]
                 skipped = False
-                if past and not done:
+                if past and iso < started:
+                    k, inten, tt = "rest", "", tr("Rest day / mobility")
+                    detail = {"dur": "", "dist": "", "text": tr("You were not using the app yet on this day.")}
+                elif past and not done:
                     # nothing logged on a past day → treated as a rest day (planned
                     # rest OR a skipped training session). Keep the suggestion, but
                     # say clearly that a rest was taken instead — not misleading.
@@ -1584,7 +1588,7 @@ def build() -> dict[str, Any]:
                 second["edited"] = bool(so) and not so.get("auto")
             days.append({"day": DAY_NAMES[d.weekday()], "date": iso, "weekday": d.weekday(), "second": second,
                          "sport": sp, "kind": k, "title": tt, "intensity": inten, "edited": edited,
-                         "skipped": skipped, "moved": moved,
+                         "skipped": skipped, "moved": moved, "before": not done and not has_ov and iso < started,
                          "is_today": d == today, "past": past, "done": done,
                          "important": _is_important(k), "phase": ph["phase"] if ph else None,
                          "template_kind": tmpl[d.weekday()][0], "detail": detail, "check": check})
@@ -1676,7 +1680,7 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     warns = []
     planned_key = sum(1 for wd in range(7) if template[wd][0] in ("quality", "long"))
     now_key = sum(1 for d in week if d["kind"] in ("quality", "long"))
-    if now_key < planned_key:
+    if now_key < planned_key and week[0]["date"] >= (db.get_setting("started_on") or ""):     # not in a week that began before the first use
         warns.append(tr("Only {now_key} of {planned_key} hard or long sessions are left in this week. “Reshuffle "
                         "rest of week” brings them back.", now_key=now_key, planned_key=planned_key))
     rest_days = sum(1 for d in week if d["kind"] == "rest")
@@ -1688,6 +1692,8 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
 
 def _big_strength_hint(week: list[dict[str, Any]]) -> str | None:
     """Rule: one big strength session every week. Says so when none is done or still planned."""
+    if week[0]["date"] < (db.get_setting("started_on") or ""):
+        return None                          # the first week is not a full one
     for d in week:
         for x in (d, d["second"]):
             if not x or x["sport"] != "strength" or x["kind"] == "rest" or x["skipped"]:

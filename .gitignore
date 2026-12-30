@@ -16,4 +16,4 @@ __pycache__/
 static/*_original.JPG
 
 # smaller copies of the private photos
-static/foto-*.jpg
+static/photo-*.jpg

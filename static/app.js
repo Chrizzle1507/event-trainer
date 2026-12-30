@@ -54,7 +54,7 @@ const LEVEL = { easy: 1, moderate: 2, hard: 3 };
 const lvl = i => LEVEL[i] ? `<span class="lvl lvl-${LEVEL[i]}" role="img" aria-label="${T`Intensity: ${tx(i)}`}" title="${tx(i)}"><i></i><i></i><i></i></span>` : "";
 const esc = s => String(s ?? "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 // the icon already says which sport it is
-const shortTitle = d => d.kind === "rest" ? T`Rest day` : cap(d.title.replace(/^(Rad|Bike) – /, ""));
+const shortTitle = d => d.before ? T`Before you started` : d.kind === "rest" ? T`Rest day` : cap(d.title.replace(/\//g, "/\u200b").replace(/^(Rad|Bike) – /, ""));
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : "";
 let toastTimer;
 function toast(text, ms = 5000) {
@@ -111,23 +111,43 @@ let sc = null;
 function scMount() { if (!window.ScrollCraft) return; if (sc) sc.destroy(); sc = ScrollCraft.mount(document); }
 
 // ---------- tabs ----------
-$$("[data-tab]").forEach(b => b.onclick = () => {
-  $$("[data-tab]").forEach(x => x.classList.toggle("active", x === b));
-  $$(".tab").forEach(x => x.classList.remove("active"));
-  activeTab = b.dataset.tab; $("#" + activeTab).classList.add("active");
-  scrollTo({ top: 0, behavior: "instant" });
-  if (activeTab === "dashboard") sc?.layout();
-  else if (activeTab === "analyse") loadAnalyse();
-  else if (activeTab === "karte") loadMap();
-  else if (activeTab === "events") loadEvents();
+// every page has its own address (the same list is in main.py): path → tab, analysis view
+const PAGES = { "/": ["dashboard"], "/plan": ["events"], "/map": ["karte"], "/settings": ["setup"], "/analysis": ["analyse", "overview"],
+  "/analysis/running": ["analyse", "run"], "/analysis/cycling": ["analyse", "bike"], "/analysis/load": ["analyse", "load"], "/analysis/race-times": ["analyse", "race"] };
+const mark = (links, on) => links.forEach(x => { x.classList.toggle("active", x === on); if (x === on) x.setAttribute("aria-current", "page"); else x.removeAttribute("aria-current"); });
+function openPage(path, push = true) {
+  const [tab, view] = PAGES[path] || PAGES["/"], link = $(`[data-tab=${tab}]`), changed = tab !== activeTab;
+  if (push && path !== location.pathname) history.pushState(null, "", path);
+  mark($$("[data-tab]"), link);
+  $$(".tab").forEach(x => x.classList.toggle("active", x.id === tab));
+  activeTab = tab;
+  if (changed) scrollTo({ top: 0, behavior: "instant" });
+  let name = link.textContent.trim() || link.title;
+  if (view) {
+    const v = $(`#anaView [data-v=${view}]`);
+    anaView = view; link.href = path;                    // "Analysis" leads back to the view that was open last
+    mark($$("#anaView a"), v); v.scrollIntoView({ block: "nearest", inline: "center" });
+    if (view !== "overview") name = v.textContent.trim();
+  }
+  document.title = tab === "dashboard" ? "Event TRAINer" : `${name} | Event TRAINer`;
+  if (tab === "dashboard") sc?.layout();
+  else if (tab === "analyse") loadAnalyse();
+  else if (tab === "karte") loadMap();
+  else if (tab === "events") loadEvents();
+}
+// a plain click stays on the page; Ctrl, Shift and the middle button open a new tab as usual
+$$("a[data-tab], a[data-v]").forEach(a => a.onclick = e => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault(); openPage(a.pathname);
 });
+addEventListener("popstate", () => openPage(location.pathname, false));
 
 // ---------- status ----------
 async function refreshStatus() {
   const s = await api("/api/status");
   const lab = $("#syncLabel"), btn = $("#syncNewBtn"), el = $("#connStatus");
   const days = s.last_sync ? Math.round((new Date().setHours(0, 0, 0, 0) - new Date(s.last_sync).setHours(0, 0, 0, 0)) / 864e5) : null;
-  lab.innerHTML = days == null ? "Sync" : `<span class="wide">${T`Last sync`}</span>${days === 0 ? T`today` : days === 1 ? T`yesterday` : T`${days} days ago`}`;
+  lab.innerHTML = days == null ? "Sync" : `<span class="wide">${T`Last sync `}</span>${days === 0 ? T`today` : days === 1 ? T`yesterday` : T`${days} days ago`}`;
   btn.title = T`Get new activities from Garmin`;
   btn.classList.toggle("stale", days != null && days >= 2);
   btn.classList.toggle("hidden", !s.logged_in);
@@ -135,6 +155,8 @@ async function refreshStatus() {
   $("#loginWrap").classList.toggle("hidden", s.logged_in);
   $("#logoutBtn").classList.toggle("hidden", !s.logged_in);
   $("#noData").classList.toggle("hidden", s.activity_count > 0);
+  $("#dashboard").classList.toggle("no-data", !s.activity_count);      // empty charts tell nothing
+  document.body.classList.toggle("no-garmin", !s.logged_in);
   return s;
 }
 
@@ -215,7 +237,7 @@ function renderGauges(h) {
 function renderToday(s) {
   const t = s.today, g = s.goal, rest = t.kind === "rest", det = t.detail || {};
   const facts = rest ? [] : [det.dist, det.dur].filter(x => x && /\d/.test(x));
-  const act = t.done ? "" : (canPush(t) ? `<button onclick="pushWorkout('${t.date}', this, 'todayMsg')">${ic("watch")}${T`Send to watch`}</button>` : "");
+  const act = t.done ? "" : (canPush(t) ? `<button class="to-watch" onclick="pushWorkout('${t.date}', this, 'todayMsg')">${ic("watch")}${T`Send to watch`}</button>` : "");
   $("#todayBox").innerHTML = `<div class="today-main">
       <div class="today-date">${T`Today, ${t.weekday} ${fmtDateShort(t.date)}`}</div>
       <h1>${esc(shortTitle(t))}</h1>
@@ -282,7 +304,7 @@ function dayCard(d) {
   else state = rest ? "<span class=\"d-state\"></span>" : `<span class="d-state plain">${lvl(d.intensity)}</span>`;
   return `<button class="day ${d.is_today ? "today-col" : ""} ${rest ? "rest" : ""} ${d.skipped || d.moved ? "skipped" : ""}" onclick="openDayEditor('${d.date}')">
       <span class="d-date"><b>${d.is_today ? T`Today` : d.day}</b> ${fmtDateShort(d.date)}${d.edited ? `<span title="${T`changed by you`}" style="margin-left:auto">${ic("edit")}</span>` : ""}</span>
-      <span class="d-ic">${sportIcon(d.sport, d.kind)}</span>
+      <span class="d-ic">${d.before ? "" : sportIcon(d.sport, d.kind)}</span>
       <span class="d-title">${esc(shortTitle(d))}</span>
       <span class="d-meta">${meta}</span>${state}${secondRow(d.second)}</button>`;
 }
@@ -328,7 +350,7 @@ function openDayEditor(date) {
     html += `<p class="day-now">${facts ? `<b>${facts}</b><br>` : ""}${cap(det.text || "")}</p>`;
     if (d.check) html += `<p class="day-now muted">${esc(d.check.text)}</p>`;
   }
-  if (canPush(d)) html += `<button class="wide-btn" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button><div id="pushMsg" class="msg"></div>`;
+  if (canPush(d)) html += `<button class="wide-btn to-watch" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button><div id="pushMsg" class="msg"></div>`;
   if (d && !d.past && !d.done && d.kind !== "rest" && d.sport !== "strength") {
     html += `<h3>${T`Duration`}</h3><div class="scale-row">
         <button class="ghost" onclick='shortenTo("${date}",40)'>${T`under 45 min`}</button>
@@ -496,7 +518,7 @@ async function loadAnalyse() {
     renderFormChart(f); renderZones(ins.zones); renderVolume(vol);
   } else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
 }
-function showAna(v) { $(`#anaView [data-v=${v}]`).click(); scrollTo({ top: 0 }); }
+function showAna(v) { openPage($(`#anaView [data-v=${v}]`).pathname); scrollTo({ top: 0 }); }
 const DIR = { up: T`better`, down: T`worse`, flat: T`unchanged` };
 function renderOverview(o) {
   $("#ovCards").innerHTML = o.cards.map(c => `<button class="ov-card" onclick="showAna('${c.view}')"><span class="ov-k">${c.title}</span>
@@ -506,7 +528,6 @@ function renderOverview(o) {
   $("#ovFigures").innerHTML = o.figures.map(f => f.id === "form" ? formCard(f) : gaugeCard(f.k, arcSvg(f.id, f.x, f.v, f.k), f.word, f.s, f.id)).join("");
   $("#ovFigures").classList.toggle("hidden", !o.figures.length);
 }
-segInit("#anaView", "v", v => { anaView = v; $(`#anaView [data-v=${v}]`).scrollIntoView({ block: "nearest", inline: "center" }); loadAnalyse(); });
 $("#loadWeatherBtn").onclick = async () => {
   const btn = $("#loadWeatherBtn"), msg = $("#weatherMsg"); btn.disabled = true;
   msg.textContent = T`Loading temperatures, this can take a while …`;
@@ -735,7 +756,7 @@ function renderPredictions(p) {
   let html = "";
   if (race) {
     const at = (src, lab) => src?.predictions.find(x => x.label === lab);
-    html += `<table><thead><tr><th>${T`Distance`}</th>${best ? `<th class="num">${T`Best times`}</th><th class="num wide">${T`Pace`}</th>` : ""}${now ? `<th class="num"><span class="wide">${T`Last`}</span>${p.window}</th>` : ""}${v ? `<th class="num">${T`Upper limit`}</th>` : ""}</tr></thead><tbody>
+    html += `<table><thead><tr><th>${T`Distance`}</th>${best ? `<th class="num">${T`Best times`}</th><th class="num wide">${T`Pace`}</th>` : ""}${now ? `<th class="num"><span class="wide">${T`Last `}</span>${p.window}</th>` : ""}${v ? `<th class="num">${T`Upper limit`}</th>` : ""}</tr></thead><tbody>
       ${race.predictions.map(x => `<tr><td>${x.label}</td>${best ? `<td class="num"><b>${fmtHMS(x.time_s)}</b></td><td class="num wide">${x.pace}</td>` : ""}
         ${now ? `<td class="num">${fmtHMS(at(now, x.label)?.time_s)}</td>` : ""}${v ? `<td class="num muted">${fmtHMS(at(v, x.label)?.time_s)}</td>` : ""}</tr>`).join("")}</tbody></table>
       <ul class="plain-list muted" style="margin-top:14px">
@@ -759,18 +780,20 @@ function renderBests(bests) {
 // ---------- map ----------
 function ensureMap() {
   if (map) return;
-  map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([51.2, 10.4], 6);
+  map = L.map("map", { zoomControl: true, renderer: L.canvas({ tolerance: 4 }) }).setView([51.2, 10.4], 6);
   // CARTO basemaps now require an API key (tiles render "API KEY REQUIRED") →
   // keyless OpenStreetMap tiles, desaturated via CSS (.leaflet-tile-pane) so the
   // colourful heatmap keeps its contrast
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     { maxZoom: 19, attribution: T`© OpenStreetMap contributors` }).addTo(map);
 }
+let mapUrl;
 async function loadMap() {
   try { await needMap(); } catch (e) { $("#mapMsg").textContent = e.message; return; }
   ensureMap(); map.invalidateSize({ animate: false });      // measure now: the window may have changed while the map was hidden
   const weeks = +$("#mapHorizon").value;
-  const data = await api(`/api/routes?sport=${mapSportF}&weeks=${weeks}`);
+  const url = mapUrl = `/api/routes?sport=${mapSportF}&weeks=${weeks}`, data = await api(url);
+  if (url !== mapUrl) return;                              // the filter was changed again in the meantime
   const away = drawHeat(data.routes) || 0;
   $("#mapMsg").innerHTML = data.total === 0
     ? T`No routes yet. “Load new routes” gets them from Garmin.`
@@ -792,7 +815,7 @@ function drawHeat(routes) {
   routes.forEach(r => {
     if (!r.points || r.points.length < 2) return;
     const pl = L.polyline(r.points, { color: col(r.sport), weight: 2, opacity: 0.12 });
-    pl.bindTooltip(`<b>${r.name || (r.sport === "bike" ? T`Ride` : T`Run`)}</b> · ${fmtDate(r.date)}<br>${r.km} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
+    pl.bindTooltip(`<b>${r.name || (r.sport === "bike" ? T`Ride` : T`Run`)}</b> · ${fmtDate(r.date)}<br>${num(r.km)} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
     pl.on("mouseover", () => pl.setStyle({ opacity: 0.95, weight: 4 }));
     pl.on("mouseout", () => pl.setStyle({ opacity: 0.12, weight: 2 }));
     pl.on("click", () => openDetail(r.id));
@@ -977,7 +1000,7 @@ function capacityText(cfg, isEvent) {
   };
   let out = check(s.run || 0, "");
   const to = +(cfg.run_ramp_to || 0);
-  if (isEvent && to > (s.run || 0)) out += `<br>${check(to, T`after the increase (${to} runs):`)}`;
+  if (isEvent && to > (s.run || 0)) out += `<br>${check(to, T`after the increase (${to} runs): `)}`;
   return out;
 }
 function cfgCapacity(el) {
@@ -1081,13 +1104,13 @@ async function showPlan(id) {
   view.innerHTML = `<div class="plan-top">
       <div><h1>${esc(ev.name)}</h1><p class="meta">${fmtDate(ev.date)}, ${ev.sport === "run" ? distName(ev.target_distance_km) : `${SPORT_LABEL[ev.sport]}, ${num(ev.target_distance_km)} km`}${ev.goal_time_s ? T`, goal ${fmtHMS(ev.goal_time_s)}` : ""}</p></div>
       ${days >= 0 ? `<div class="plan-days"><b>${days}</b><span>${T`days to go`}</span></div>` : ""}</div>
-    ${rec ? `<details class="fold"><summary><span>${T`Goal:`}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${[...rec.reasons, ...rec.actions].map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
+    ${rec ? `<details class="fold"><summary><span>${T`Goal: `}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${[...rec.reasons, ...rec.actions].map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
     ${racePrepHTML(p.race_prep, false)}
     <details class="fold"><summary>${T`Set up your training week`}</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">${T`Save and replan`}</button><span id="evCfgMsg" class="msg inline"></span></div></details>
     <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=50" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+      <div class="terminus${I18N.photos.finish ? "" : " slim"}">${I18N.photos.finish ? `<img src="/static/photo-finish.jpg?v=50" alt="" />` : ""}<div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {
@@ -1133,6 +1156,7 @@ function renderFill(f) {
 
 // ---------- init ----------
 (async function init() {
+  if (location.pathname !== "/") openPage(location.pathname, false);
   await Promise.all([refreshStatus(), loadDashboard()]); scMount(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once
   (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });

@@ -7,6 +7,8 @@ reshuffle the rest of the week.
 Everything runs on your own computer. There is no account and no server.
 The interface speaks English and German (switch it in the settings).
 
+![Start page with today's session, the week, weekly volume, form and the last 12 weeks](docs/today.png)
+
 ## What it does
 
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
@@ -16,6 +18,18 @@ The interface speaks English and German (switch it in the settings).
   power curve, fitness and fatigue, estimated race times, personal bests
 - **Map**: heat map of your routes
 - **To the watch**: sends planned runs and rides as structured workouts to your Garmin calendar, only when you click
+
+## Screenshots
+
+All training data in these pictures is made up.
+
+| Plan | Analysis |
+| --- | --- |
+| ![Training plan with phases and weeks up to the race](docs/plan.png) | ![Running analysis with VO₂max and the road to the race](docs/analysis.png) |
+
+Dark mode:
+
+![Analysis overview in dark mode](docs/dark.png)
 
 ## Requirements
 
@@ -52,6 +66,14 @@ work but have not been tested.
 4. Set how many runs, rides, swims, strength sessions and rest days you want per week.
 
 New activities are loaded with the button at the top right.
+
+Every page has its own address for bookmarks, for example <http://127.0.0.1:8771/plan>,
+`/analysis/running` or `/map`.
+
+### Your own photos
+
+The start page and the end of the plan can show a photo. Save yours as `static/photo-start.jpg`
+and `static/photo-finish.jpg` and reload the page. Both files are excluded from git.
 
 ### Without a Garmin sign-in
 
@@ -101,6 +123,7 @@ app/
   db.py            SQLite storage
 templates/index.html
 static/            app.js, style.css, graphics
+docs/              screenshots
 ```
 
 Built with FastAPI, SQLite and plain JavaScript, without a build step.

@@ -105,6 +105,9 @@ def init_db() -> None:
         # Garmin's VO2max with one decimal; the activities only carry the rounded number
         conn.execute("""CREATE TABLE IF NOT EXISTS vo2max (
             date TEXT, sport TEXT, value REAL, PRIMARY KEY (date, sport))""")
+        # a brand new database remembers its first day: earlier days of that week are not "missed"
+        if not any(conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in ("settings", "activities", "events")):
+            conn.execute("INSERT INTO settings (key, value) VALUES ('started_on', json_quote(date('now', 'localtime')))")
         # migrations: add columns if missing
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
         if "config" not in cols:

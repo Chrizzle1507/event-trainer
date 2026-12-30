@@ -17,7 +17,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/static/vendor/scrollcraft/scrollcraft.css?v=50" />
-  <link rel="stylesheet" href="/static/style.css?v=55" />
+  <link rel="stylesheet" href="/static/style.css?v=57" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -52,15 +52,15 @@
     <span>Event <b>TRAIN</b>er</span>
   </a>
   <nav class="tabs" aria-label="Sections">
-    <button data-tab="dashboard" class="active"><svg class="ic"><use href="#i-today"/></svg>Today</button>
-    <button data-tab="events"><svg class="ic"><use href="#i-plan"/></svg>Plan</button>
-    <button data-tab="analyse"><svg class="ic"><use href="#i-chart"/></svg>Analysis</button>
-    <button data-tab="karte"><svg class="ic"><use href="#i-map"/></svg>Map</button>
+    <a href="/" data-tab="dashboard" class="active"><svg class="ic"><use href="#i-today"/></svg>Today</a>
+    <a href="/plan" data-tab="events"><svg class="ic"><use href="#i-plan"/></svg>Plan</a>
+    <a href="/analysis" data-tab="analyse"><svg class="ic"><use href="#i-chart"/></svg>Analysis</a>
+    <a href="/map" data-tab="karte"><svg class="ic"><use href="#i-map"/></svg>Map</a>
   </nav>
   <div class="top-tools">
     <button id="syncNewBtn" class="quiet" title="Get new activities from Garmin"><svg class="ic"><use href="#i-sync"/></svg><span id="syncLabel">Sync</span></button>
     <button id="themeBtn" class="quiet icon-only" title="Dark" aria-label="Switch to dark mode"><svg class="ic daylight"><use href="#i-rest"/></svg><svg class="ic night"><use href="#i-sun"/></svg></button>
-    <button data-tab="setup" class="quiet icon-only" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <a href="/settings" data-tab="setup" class="quiet icon-only" title="Settings" aria-label="Settings"><svg class="ic"><use href="#i-gear"/></svg></a>
   </div>
 </header>
 
@@ -68,10 +68,11 @@
   <!-- TODAY -->
   <section id="dashboard" class="tab active loading">
     <div id="noData" class="empty hidden">
-      No training data yet. Connect your Garmin account in the settings first.
+      <div><h2>Welcome</h2><p>Connect Garmin or import a file, then the plan adapts to your training.</p></div>
+      <button onclick="openPage('/settings')">Connect Garmin</button>
     </div>
     <div class="today" data-sc-act="flow">
-      <div class="today-photo"><img src="/static/foto-start.jpg?v=50" alt="" data-sc-parallax="-0.45" onerror="this.parentElement.remove()" /></div>
+      <div class="today-photo"><img src="/static/photo-start.jpg?v=50" alt="" data-sc-parallax="-0.45" /></div>
       <div id="todayBox" class="today-body"></div>
     </div>
     <div id="hintBox"></div>
@@ -158,11 +159,11 @@
   <section id="analyse" class="tab">
     <h2 class="sr-only">Analysis</h2>
     <div class="seg big" id="anaView">
-      <button data-v="overview" class="active">Overview</button>
-      <button data-v="run">Running</button>
-      <button data-v="bike">Cycling</button>
-      <button data-v="load">Load</button>
-      <button data-v="race">Race times</button>
+      <a href="/analysis" data-v="overview" class="active">Overview</a>
+      <a href="/analysis/running" data-v="run">Running</a>
+      <a href="/analysis/cycling" data-v="bike">Cycling</a>
+      <a href="/analysis/load" data-v="load">Load</a>
+      <a href="/analysis/race-times" data-v="race">Race times</a>
     </div>
 
     <div class="ana" data-ana="overview">
@@ -355,6 +356,6 @@
 <div id="toast" class="toast hidden" role="status"></div>
 
 <script src="/static/vendor/scrollcraft/scrollcraft.js?v=50"></script>
-<script src="/static/app.js?v=55"></script>
+<script src="/static/app.js?v=57"></script>
 </body>
 </html>

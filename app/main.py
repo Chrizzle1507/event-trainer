@@ -88,12 +88,25 @@ def _page(lang: str) -> str:
     head, body = html.split("<body>", 1)
     body = re.sub(r">([^<>]+)<", lambda m: m[0].replace(m[1].strip(), ui.get(m[1].strip(), m[1].strip())) if m[1].strip() else m[0], body)
     body = re.sub(r'\b(title|placeholder|aria-label)="([^"]+)"', lambda m: f'{m[1]}="{ui.get(m[2], m[2])}"', body)
-    data = json.dumps({"lang": lang, "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
+    # the author's photos are private, so most installations have none: the page is built slimmer then
+    photos = {n: (BASE / "static" / f"photo-{n}.jpg").exists() for n in ("start", "finish")}
+    if not photos["start"]:
+        body = re.sub(r'\s*<div class="today-photo">.*?</div>', "", body).replace('<div class="today"', '<div class="today slim"', 1)
+    data = json.dumps({"lang": lang, "photos": photos, "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
     return (head.replace('<html lang="en">', f'<html lang="{lang}">').replace("</head>", f"  <script>window.I18N = {data};</script>\n</head>")
             + "<body>" + body)
 
 
+# every page has its own address, the content is chosen in app.js (PAGES)
 @app.get("/")
+@app.get("/plan")
+@app.get("/map")
+@app.get("/settings")
+@app.get("/analysis")
+@app.get("/analysis/running")
+@app.get("/analysis/cycling")
+@app.get("/analysis/load")
+@app.get("/analysis/race-times")
 def index() -> HTMLResponse:
     # no-cache: otherwise the browser keeps an old page that points at old assets
     return HTMLResponse(_page(language()), headers={"Cache-Control": "no-cache"})
