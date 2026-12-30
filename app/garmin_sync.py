@@ -611,7 +611,7 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
 
     easy = lambda seconds, pos=2: powered(create_recovery_step(seconds, pos), .4, .55)
     cooldown = lambda pos: powered(create_cooldown_step(10 * 60, pos), .4, .6)
-    wu = _re.search(r"(\d+)\s*min warm-up", text)
+    wu = _re.match(r"(\d+) min", text)
     steps = [powered(create_warmup_step((int(wu.group(1)) if wu else 15) * 60, 1), .45, .65)]
     m30 = _re.search(r"(\d+)×(\d+)×\((\d+) s[^/]*/\s*(\d+) s", text)            # sets×reps×(work/rest s)
     mou = _re.search(r"(\d+)×(\d+) min \((\d+) min over.*?/\s*(\d+) min under", text)   # over-unders
@@ -641,7 +641,7 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
         steps.append(create_repeat_group(n, [inner, easy(3 * 60)], 2))
     elif mrep:
         n, mm = int(mrep.group(1)), int(mrep.group(2))
-        rec = _re.search(r"\((\d+) min easy\)", text)
+        rec = _re.search(r"(?:\(|/ )(\d+) min easy", text)
         steps.append(create_repeat_group(n, [w_target(create_interval_step(mm * 60, 1)),
                                              easy((int(rec.group(1)) if rec else 5) * 60)], 2))
     else:   # unknown structure → classic sweetspot block

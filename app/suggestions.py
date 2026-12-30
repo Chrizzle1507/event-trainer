@@ -14,6 +14,7 @@ from typing import Any
 from . import analytics, coach, db, focus, garmin_sync, outlook, recovery
 from .i18n import DAY_NAMES, apply, join, num, tr
 from .race import race_prep
+from .resize import resize
 from .workouts import BIG_MIN, _prescription, _scale_detail, _size
 
 SPORT_NAME = {"run": tr("Running"), "bike": tr("Cycling"), "swim": tr("Swimming"), "strength": tr("Strength"), "other": tr("Other")}
@@ -34,17 +35,6 @@ def _dur_minutes(s: str) -> float:
     val = sum(nums) / len(nums)
     return val * 60 if "h" in (s or "") else val
 
-
-def scale_for_target(sport: str, kind: str, title: str, target_min: float) -> float:
-    """Factor that brings a session to ~target_min (never lengthens; floored at 0.3)."""
-    goal = _goal()
-    if (ph := _phase_context(goal, coach.monday(dt.date.today()))) and (ph["this"] or {}).get("smart") and (own := coach.find(ph["this"], -1, kind, sport, title)):
-        return round(max(0.3, min(1.0, target_min / own["min"])), 3)
-    ctx = {"paces": _run_paces(goal), "long_km": None, "ftp": analytics.estimate_ftp()}
-    base = _dur_minutes(_prescription(sport, kind, title, ctx).get("dur", ""))
-    if base <= 0:
-        return 1.0
-    return round(max(0.3, min(1.0, target_min / base)), 3)
 
 # Strength, the athlete's rule: one BIG session a week on a day of its own, always at
 # least 45 min, and one SMALL one that is optional and rides along as a second session.
@@ -939,8 +929,7 @@ def build() -> dict[str, Any]:
     if today_edited:
         note = tr("You changed today.")
     if o or (this_phase or {}).get("smart"):
-        today_detail = _scale_detail(_prescription(sport, kind, title, ctx),
-                                     (o or {}).get("scale") or 1.0)
+        today_detail = _prescription(sport, kind, title, ctx)       # the week below brings the exact one
     elif this_phase:
         wctx = {**ctx, "long_km": this_phase.get("long_km") or ctx.get("long_km")}
         today_detail = _scale_detail(_prescription(sport, kind, title, wctx), this_phase["scale"])
@@ -1068,9 +1057,8 @@ def build() -> dict[str, Any]:
                 # picked one of this week's own workouts by name → its real content
                 own = next((w for r in ("q1", "q2") if (k == "quality" or smart)
                             and (w := _workout(i, k, sp, r, tt)) and w["_title"] == tt), None)
-                full = (o.get("scale") or 1.0) == 1.0           # a shortened one has no fixed steps any more
-                base = {x: own.get(x) for x in ("dur", "dist", "text", "exercises", *(("blocks", "fixed") if full else ()))} if own else _prescription(sp, k, tt, wctx)
-                detail = _true_length(_scale_detail(base, o.get("scale") or 1.0), sp, k, tt, ctx)
+                base = {x: own.get(x) for x in ("dur", "dist", "text", "exercises", "blocks", "fixed")} if own else _prescription(sp, k, tt, wctx)
+                detail = resize(_true_length(base, sp, k, tt, ctx), sp, k, tt, o.get("scale") or 1.0, ctx.get("paces"), ctx.get("ftp"))
             elif (past or d == today) and done:
                 r = r_day
                 sp, k = r["primary_sport"], r["kind"]

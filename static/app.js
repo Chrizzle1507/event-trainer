@@ -380,11 +380,11 @@ function openDayEditor(date) {
   if (canPush(d)) html += `<button class="wide-btn to-watch" onclick="pushWorkout('${date}', this, 'pushMsg')">${ic("watch")}${T`Send to watch`}</button>`;
   html += `${indoorButton(d, "pushMsg", "ghost wide-btn")}<div id="pushMsg" class="msg"></div>`;
   if (d && !d.past && !d.done && d.kind !== "rest" && d.sport !== "strength") {
-    html += `<h3>${T`Duration`}</h3><div class="scale-row">
-        <button class="ghost" onclick='shortenTo("${date}",40)'>${T`under 45 min`}</button>
-        <button class="ghost" onclick='shortenTo("${date}",55)'>${T`under 1 h`}</button>
-        <button class="ghost" onclick='applyScale("${date}",1)'>${T`normal`}</button>
-        <button class="ghost" onclick='applyScale("${date}",1.3)'>${T`longer`}</button></div>`;
+    html += `<h3>${T`Adjust the duration`}</h3><div class="scale-row">
+        <button class="ghost" onclick='adjust("${date}",{target_min:40})'>${T`under 45 min`}</button>
+        <button class="ghost" onclick='adjust("${date}",{target_min:55})'>${T`under 1 h`}</button>
+        <button class="ghost" onclick='adjust("${date}",{scale:1})'>${T`normal`}</button>
+        <button class="ghost" onclick='adjust("${date}",{scale:1.3})'>${T`longer`}</button></div><div id="durMsg" class="msg" role="status"></div>`;
   }
   if (d && (d.second || !d.past)) {
     const x = d.second, set = (o, inner) => `<button onclick='setSecond("${date}",${JSON.stringify(o)})'>${inner}</button>`;
@@ -422,23 +422,18 @@ async function setSecond(date, o) {
   $("#dayModal").classList.add("hidden");
   renderSuggest(r);
 }
-async function shortenTo(date, targetMin) {
+// how = { target_min } or { scale }. The window stays open and shows the new session
+async function adjust(date, how) {
   const d = findDay(date);
   if (!d) return;
   lastAnchorDate = date;
-  const r = await api("/api/plan/override", { method: "POST", body: JSON.stringify({
-    date, sport: d.sport, kind: d.kind, title: d.title, intensity: d.intensity, target_min: targetMin }) });
-  $("#dayModal").classList.add("hidden");
-  renderSuggest(r);
-}
-async function applyScale(date, scale) {
-  const d = findDay(date);
-  if (!d) return;
-  lastAnchorDate = date;
-  const r = await api("/api/plan/override", { method: "POST", body: JSON.stringify({
-    date, sport: d.sport, kind: d.kind, title: d.title, intensity: d.intensity, scale }) });
-  $("#dayModal").classList.add("hidden");
-  renderSuggest(r);
+  try {
+    const { sport, kind, title, intensity } = d;
+    renderSuggest(await api("/api/plan/override", { method: "POST", body: JSON.stringify({ date, sport, kind, title, intensity, ...how }) }));
+  } catch (e) { const m = $("#durMsg"); m.className = "msg err"; m.textContent = e.message; return; }
+  openDayEditor(date);
+  const m = $("#durMsg"), dur = findDay(date).detail.dur;
+  m.className = "msg ok"; m.textContent = dur === d.detail.dur ? T`No change, the session takes ${dur}.` : T`The session now takes ${dur}.`;
 }
 async function rebalanceWeek(weekMonday) {
   const r = await api("/api/plan/rebalance", { method: "POST", body: JSON.stringify({ week_monday: weekMonday, anchor_date: lastAnchorDate }) });

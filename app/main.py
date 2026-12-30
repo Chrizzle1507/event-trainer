@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, suggestions
 from . import insights as training_insights
 from .i18n import tr, why
+from .resize import minutes
 
 BASE = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Garmin Event Trainer")
@@ -453,11 +454,16 @@ class OverrideIn(BaseModel):
 @app.post("/api/plan/override")
 @spoken
 def set_override(body: OverrideIn) -> dict[str, Any]:
-    scale = body.scale
-    if body.target_min:
-        scale = suggestions.scale_for_target(body.sport, body.kind, i18n.canon(body.title), body.target_min)
-    db.set_override(body.date, body.sport, body.kind, i18n.canon(body.title), body.intensity, scale)
-    return suggestions.build()
+    save = lambda scale: db.set_override(body.date, body.sport, body.kind, i18n.canon(body.title), body.intensity, scale)
+    save(1.0 if body.target_min else body.scale)
+    plan = suggestions.build()
+    if body.target_min:                                     # now the usual length is known. Never makes a session longer
+        day = next((d for d in plan["week"] + plan["next_week"] if d["date"] == body.date), None)
+        usual = minutes(day["detail"].get("dur", "")) if day else 0
+        if usual > body.target_min:
+            save(max(.2, body.target_min / usual))
+            plan = suggestions.build()
+    return plan
 
 
 @app.delete("/api/plan/override/{date}")

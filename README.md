@@ -209,6 +209,7 @@ app/
   insights.py      analysis pages and the graphics on the start page
   garmin_sync.py   Garmin sign-in, sync and sending workouts
   indoor.py        hands bike sessions to Indoor TRAINer, if it runs
+  resize.py        makes a session shorter or longer when you ask for it
   fit_import.py    CSV and FIT import
   i18n.py          languages, translations in locales/
   db.py            SQLite storage
