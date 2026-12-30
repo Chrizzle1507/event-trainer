@@ -49,8 +49,8 @@ def scale_for_target(sport: str, kind: str, title: str, target_min: float) -> fl
 # Strength, the athlete's rule: one BIG session a week on a day of its own, always at
 # least 45 min, and one SMALL one that is optional and rides along as a second session.
 SMALL_MIN = 15
-STRENGTH = {"big": ("strength", "strength", tr("Strength (big)"), "moderate"),
-            "small": ("strength", "strength", tr("Strength (small)"), "easy")}
+STRENGTH = {"big": ("strength", "strength", tr("Full-body strength"), "moderate"),
+            "small": ("strength", "strength", tr("Core strength"), "easy")}
 
 
 def _size_done(seconds: float) -> str | None:
@@ -667,7 +667,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
         rows.update({d.weekday(): s for d, s in days.items()})
         sec = _place_second(rows, ([] if placed_big else ["big"]) + ["small"] * need_small,
                             may_second, {wd for wd, _ in have})
-        return days, sec, placed_big or any(x[2] == tr("Strength (big)") for x in sec.values())
+        return days, sec, placed_big or any(x[2] == tr("Full-body strength") for x in sec.values())
 
     # own day if that costs no run, else as a second session, else own day after all
     easy_runs = sum(1 for s in remaining if s[1] == "run")
@@ -808,7 +808,7 @@ def _soll_ist(kind: str, sport: str, title: str, day: dict[str, Any],
         mins = round(act["dur"] / 60)
         if _size(title) == "big" and act["dur"] < BIG_MIN * 60:
             return {"ok": False, "short": tr("only {mins} min", mins=mins),
-                    "text": tr("Big strength needs at least {BIG_MIN} min, it was {mins}.", BIG_MIN=BIG_MIN, mins=mins)}
+                    "text": tr("Full-body strength needs at least {BIG_MIN} min, it was {mins}.", BIG_MIN=BIG_MIN, mins=mins)}
         return {"ok": True, "short": tr("done"), "text": tr("Strength done, {mins} min.", mins=mins)}
     if kind in ("quality", "opener"):
         if hard_min >= 8:
@@ -1156,9 +1156,9 @@ def build() -> dict[str, Any]:
                 if sec and sec[1] == sec_done:
                     k2, sp2, t2, i2 = sec
                 else:
-                    k2, sp2, t2, i2 = "strength", "strength", tr("Strength (small)"), "easy"
+                    k2, sp2, t2, i2 = "strength", "strength", tr("Core strength"), "easy"
                 if sp2 == "strength" and _size_done(dur2["dur"]) == "big":
-                    t2 = tr("Strength (big)")
+                    t2 = tr("Full-body strength")
                 second = {"sport": sp2, "kind": k2, "title": t2, "intensity": i2, "done": True, "skipped": False,
                           "check": _soll_ist(k2, sp2, t2, day_sum[iso], None),
                           "detail": {"dur": _fmt_dur(dur2["dur"]), "dist": tr("{km} km", km=num(dur2["km"])) if dur2["km"] else "", "text": ""}}
@@ -1243,7 +1243,7 @@ def _big_strength_hint(week: list[dict[str, Any]], started: str) -> str | None:
                 return None
     if any(_size_done(_done_strength_s(d["date"])) == "big" for d in week):
         return None
-    return (tr("Big strength (at least {BIG_MIN} min) is still missing this week. When you reshuffle, the "
+    return (tr("Full-body strength (at least {BIG_MIN} min) is still missing this week. When you reshuffle, the "
                "app looks for a day, or you add it yourself as a second session.", BIG_MIN=BIG_MIN))
 
 

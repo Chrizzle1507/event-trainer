@@ -17,7 +17,7 @@ BIG_MIN = 45                    # a big strength session is never shorter
 def _size(title: str) -> str:
     """'big' / 'small' for a planned strength session (old titles count as big)."""
     t = title.lower()
-    return "small" if "small" in t or "stabi" in t else "big"
+    return "small" if "core strength" in t or "small" in t or "stabi" in t else "big"
 
 
 def _scale_detail(det: dict[str, str], f: float) -> dict[str, str]:

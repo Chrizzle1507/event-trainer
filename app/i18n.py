@@ -99,9 +99,12 @@ def localize(x: Any, lang: str) -> Any:
 # ---------- texts that were stored ----------
 # A session you picked by hand is saved with its title, in whatever language the page had.
 
+RENAMED = {"Strength (big)": "Full-body strength", "Strength (small)": "Core strength"}     # titles of version 1.0
+
+
 @functools.lru_cache(maxsize=None)
 def _known() -> tuple[dict[str, str], list[tuple[re.Pattern[str], str]]]:
-    exact: dict[str, str] = {}
+    exact: dict[str, str] = dict(RENAMED)
     patterns: list[tuple[re.Pattern[str], str]] = []
     for lang in NAMES:
         for part in ("ui", "server"):

@@ -349,8 +349,8 @@ const SESSION_MENU = {
     { kind: "quality", title: "Swim intervals", intensity: "hard" },
   ],
   strength: [
-    { kind: "strength", title: "Strength (big)", intensity: "moderate" },
-    { kind: "strength", title: "Strength (small)", intensity: "easy" },
+    { kind: "strength", title: "Full-body strength", intensity: "moderate" },
+    { kind: "strength", title: "Core strength", intensity: "easy" },
   ],
 };
 const SECOND_MENU = [["strength", 0], ["strength", 1], ["run", 0], ["bike", 0], ["swim", 0]].map(([sp, i]) => ({ sport: sp, ...SESSION_MENU[sp][i] }));
@@ -1071,7 +1071,7 @@ function cfgEditorHTML(cfg, opts = {}) {
     + `<label class="cfg-row">${T`Day of the long session`}<select data-cfg="long_day">${options(DAYS.map((d, i) => [i, d]).slice(opts.focus ? 5 : 0), cfg.long_day ?? 6)}</select></label>`
     + (days ? `<div class="cfg-note"><b>${T`Time per day`}</b><div class="wiz-days">${DAYS.map((d, i) => `<label>${d}<select data-cfgday="${i}">${options(DAY_MIN.map(m => [m, minText(m)]), days[i] || 0)}</select></label>`).join("")}</div></div>` : "")
     + (opts.focus ? `<div class="cfg-cap" data-cap>${capacityText(cfg)}</div>` : "")
-    + `<div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`The number of hard sessions follows from your goal, your level and the number of sessions. Strength once a week means one big session of at least 45 min. Twice adds a small one as a second session on a training day, which you may skip.`}</div>`;
+    + `<div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`The number of hard sessions follows from your goal, your level and the number of sessions. Strength once a week means one full-body session of at least 45 min. Twice adds a short core session as an extra on a training day, which you may skip.`}</div>`;
 }
 // what fits into the week — and what silently falls off if it doesn't
 function capacityText(cfg) {
@@ -1079,7 +1079,7 @@ function capacityText(cfg) {
   const train = 7 - (cfg.rest_days ?? 1);
   const check = runs => {
     const own = runs + (s.bike || 0) + (s.swim || 0), total = own + Math.min(1, s.strength || 0);   // small strength needs no day
-    if (own === train && total > train) return `<span class="cap-ok">${T`${own} sessions fit on ${train} training days. Big strength is added as a second session.`}</span>`;
+    if (own === train && total > train) return `<span class="cap-ok">${T`${own} sessions fit on ${train} training days. Full-body strength is added as a second session.`}</span>`;
     if (total <= train) return `<span class="cap-ok">${T`${total} sessions fit on ${train} training days.`}</span>`;
     const order = [...Array(s.swim || 0).fill(T`Swimming`),
       ...Array(Math.max(0, (s.bike || 0) - 1)).fill(T`easy ride`), ...Array(Math.max(0, runs - 2)).fill(T`easy run`)];
