@@ -230,8 +230,8 @@ def _route_candidates(sport: str, days: int) -> list[dict[str, Any]]:
     since = (dt.date.today() - dt.timedelta(days=days)).isoformat() if days > 0 else None
     have = db.route_ids()
     out = []
-    for a in db.get_activities(sport if sport != "all" else None, since=since):
-        if a["id"] in have:
+    for a in db.get_activities(sport if sport not in ("all", "others") else None, since=since):
+        if a["id"] in have or (sport == "others" and a["sport"] in ("run", "bike")):
             continue
         raw = json.loads(a["raw"]) if a.get("raw") else {}
         if raw.get("hasPolyline"):  # any outdoor GPS activity (run/bike/hike/multi/…)

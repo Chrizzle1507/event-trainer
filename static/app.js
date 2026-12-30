@@ -815,7 +815,7 @@ function drawHeat(routes) {
   routes.forEach(r => {
     if (!r.points || r.points.length < 2) return;
     const pl = L.polyline(r.points, { color: col(r.sport), weight: 2, opacity: 0.12 });
-    pl.bindTooltip(`<b>${r.name || (r.sport === "bike" ? T`Ride` : T`Run`)}</b> · ${fmtDate(r.date)}<br>${num(r.km)} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
+    pl.bindTooltip(`<b>${esc(r.name || SPORT_LABEL[r.sport] || SPORT_LABEL.other)}</b> · ${fmtDate(r.date)}<br>${num(r.km)} km · ${fmtHMS(r.duration_s)}`, { sticky: true });
     pl.on("mouseover", () => pl.setStyle({ opacity: 0.95, weight: 4 }));
     pl.on("mouseout", () => pl.setStyle({ opacity: 0.12, weight: 2 }));
     pl.on("click", () => openDetail(r.id));

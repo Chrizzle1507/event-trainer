@@ -215,7 +215,9 @@ def get_routes(sport: str | None = None, since: str | None = None,
                until: str | None = None) -> list[dict[str, Any]]:
     q = "SELECT * FROM routes WHERE 1=1"
     params: list[Any] = []
-    if sport and sport != "all":
+    if sport == "others":                                  # everything besides running and cycling
+        q += " AND sport NOT IN ('run', 'bike')"
+    elif sport and sport != "all":
         q += " AND sport = ?"; params.append(sport)
     if since:
         q += " AND start_time >= ?"; params.append(since)
