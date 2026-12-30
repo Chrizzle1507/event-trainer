@@ -786,6 +786,16 @@ function ensureMap() {
   // colourful heatmap keeps its contrast
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     { maxZoom: 19, attribution: T`© OpenStreetMap contributors` }).addTo(map);
+  map.on("moveend", mapNote);
+}
+// how many routes there are and how many of them the current section of the map does not show
+let mapData = null, mapFitted = false;
+function mapNote() {
+  if (!mapData) return;
+  const b = map.getBounds(), out = mapData.routes.filter(r => r.points?.length && !r.points.some(p => b.contains(p))).length;
+  $("#mapMsg").textContent = mapData.total === 0
+    ? T`No routes yet. “Load new routes” gets them from Garmin.`
+    : T`${mapData.count} routes.` + (out ? T` Outside this section: ${out}.` : "");
 }
 let mapUrl;
 async function loadMap() {
@@ -794,11 +804,9 @@ async function loadMap() {
   const weeks = +$("#mapHorizon").value;
   const url = mapUrl = `/api/routes?sport=${mapSportF}&weeks=${weeks}`, data = await api(url);
   if (url !== mapUrl) return;                              // the filter was changed again in the meantime
-  const away = drawHeat(data.routes) || 0;
-  $("#mapMsg").innerHTML = data.total === 0
-    ? T`No routes yet. “Load new routes” gets them from Garmin.`
-    : T`${data.count} routes.`
-      + (away ? T` ${away} of them are further away, zoom out to see them.` : "");
+  mapData = data; drawHeat(data.routes);
+  if (!mapFitted) mapFitted = fitHome(data.routes);        // only once: a filter keeps the section you are looking at
+  mapNote();
 }
 let routeLayer;
 function drawHeat(routes) {
@@ -822,24 +830,25 @@ function drawHeat(routes) {
     routeLayer.addLayer(pl);
   });
   routeLayer.addTo(map);
+}
+function fitHome(routes) {
   // zoom to the HOME area (where most activities start), not the bounding box of
   // everything — one holiday in Patagonia used to zoom the map out to the whole world
   const starts = routes.filter(r => r.points && r.points.length).map(r => r.points[0]);
-  if (!starts.length) return 0;
+  if (!starts.length) return false;
   const med = a => a.slice().sort((x, y) => x - y)[Math.floor(a.length / 2)];
   const cLat = med(starts.map(p => p[0])), cLng = med(starts.map(p => p[1]));
   const home = p => Math.abs(p[0] - cLat) < 1.4 && Math.abs(p[1] - cLng) < 2.1;   // ~150 km
-  let minLa = 90, maxLa = -90, minLo = 180, maxLo = -180, away = 0;
+  let minLa = 90, maxLa = -90, minLo = 180, maxLo = -180;
   routes.forEach(r => {
-    if (!r.points || !r.points.length) return;
-    if (!home(r.points[0])) { away++; return; }
+    if (!r.points?.length || !home(r.points[0])) return;
     r.points.forEach(([la, lo]) => {        // plain loop: spread on 100k+ points can blow the stack
       if (la < minLa) minLa = la; if (la > maxLa) maxLa = la;
       if (lo < minLo) minLo = lo; if (lo > maxLo) maxLo = lo;
     });
   });
   if (maxLa >= minLa) map.fitBounds([[minLa, minLo], [maxLa, maxLo]], { padding: [20, 20] });
-  return away;
+  return true;
 }
 segInit("#mapSport", "s", v => { mapSportF = v; loadMap(); });
 $("#mapHorizon").onchange = () => loadMap();

@@ -687,7 +687,7 @@
   "{0} h analysed, by heart rate. Tap a zone to see its runs.": "{0} h ausgewertet, nach Herzfrequenz. Zone antippen zeigt die Läufe dazu.",
   "{0} km running and cycling": "{0} km Laufen und Rad",
   "{0} new routes.": "{0} neue Strecken.",
-  " {0} of them are further away, zoom out to see them.": " {0} davon liegen weiter weg, zoom raus, um sie zu sehen.",
+  " Outside this section: {0}.": " Außerhalb des Ausschnitts: {0}.",
   "{0} of {1} done": "{0} von {1} erledigt",
   "{0} of {1} h": "{0} von {1} h",
   "{0} rides, {1} h": "{0} Fahrten, {1} h",
