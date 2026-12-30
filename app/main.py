@@ -509,13 +509,6 @@ def routes(sport: str = "all", weeks: int = 0) -> dict[str, Any]:
     return {"count": len(out), "total": db.route_count(), "routes": out}
 
 
-@app.get("/api/routes/status")
-def routes_status() -> dict[str, Any]:
-    have = db.route_count()
-    pending = len(garmin_sync._route_candidates("all", 0)) if garmin_sync.has_token() else 0
-    return {"total_routes": have, "pending": pending}
-
-
 @app.post("/api/routes/sync")
 def routes_sync(body: RouteSyncIn) -> dict[str, Any]:
     try:

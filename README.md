@@ -104,3 +104,7 @@ static/            app.js, style.css, graphics
 ```
 
 Built with FastAPI, SQLite and plain JavaScript, without a build step.
+
+## License
+
+[MIT](LICENSE). The scroll engine in `static/vendor/scrollcraft` has its own [MIT license](static/vendor/scrollcraft/LICENSE).

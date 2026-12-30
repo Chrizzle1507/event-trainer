@@ -32,16 +32,6 @@ def _iso_week_start(d: dt.date) -> dt.date:
     return d - dt.timedelta(days=d.weekday())
 
 
-def _load_of(a: dict[str, Any]) -> float:
-    """Session training load: use Garmin load if present, else km-equivalent."""
-    if a.get("training_load"):
-        return float(a["training_load"])
-    dist = (a.get("distance_m") or 0) / 1000.0
-    if a.get("sport") == "bike":
-        return dist * 0.35  # weight bike km lower than run km
-    return dist
-
-
 SPORT_META = {
     "run": (tr("Running"), "#f97316"),
     "bike": (tr("Cycling"), "#22c55e"),
@@ -341,28 +331,8 @@ STD_DISTANCES = [("5 km", 5.0), ("10 km", 10.0), (tr("Half marathon"), 21.0975),
                  ("Marathon", 42.195)]
 
 
-def _run_efforts(days: int, min_km: float = 0.0) -> list[dict[str, Any]]:
-    since = (dt.date.today() - dt.timedelta(days=days)).isoformat()
-    out = []
-    for a in db.get_activities("run", since=since):
-        km = (a.get("distance_m") or 0) / 1000.0
-        dur = a.get("duration_s") or 0
-        if km >= max(1.5, min_km) and dur > 0:
-            out.append({"km": km, "s": dur, "date": (a.get("start_time") or "")[:10],
-                        "name": a.get("name"), "pace": dur / km})
-    return out
-
-
 def _riegel(t1: float, d1: float, d2: float) -> float:
     return t1 * (d2 / d1) ** 1.06
-
-
-def _best_10k_equiv(efforts: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The effort implying the fastest 10k (i.e. best current shape)."""
-    cands = [e for e in efforts if e["km"] >= 3.0] or efforts
-    if not cands:
-        return None
-    return min(cands, key=lambda e: _riegel(e["s"], e["km"], 10.0))
 
 
 def predictions(sport: str = "run") -> dict[str, Any]:

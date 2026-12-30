@@ -1164,10 +1164,6 @@ def _recent_days(n: int = 3) -> list[dict[str, Any]]:
     return out
 
 
-def _done_kind(r: dict[str, Any]) -> str:
-    return "quality" if r.get("hard") else "long" if r.get("long") else "other"
-
-
 # Activities that count as recovery/rest, not real training (yoga day = rest day)
 RECOVERY_SUBTYPES = {"yoga", "meditation", "breathwork", "pilates", "mobility",
                      "stretching", "hot_yoga", "mind_body"}

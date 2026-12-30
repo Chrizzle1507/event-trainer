@@ -55,20 +55,6 @@ def _sport_of(type_key: str) -> str:
     return "other"
 
 
-def reclassify_all() -> int:
-    """Recompute the sport bucket for every stored activity from its sub_type."""
-    import json as _json
-    from . import db as _db
-    updated = 0
-    with _db.get_conn() as conn:
-        for row in conn.execute("SELECT id, sub_type, sport FROM activities").fetchall():
-            new = _sport_of(row["sub_type"] or "")
-            if new != row["sport"]:
-                conn.execute("UPDATE activities SET sport=? WHERE id=?", (new, row["id"]))
-                updated += 1
-    return updated
-
-
 class MFARequired(Exception):
     """Raised when Garmin asks for a 2FA code. Carries the login client state."""
 
