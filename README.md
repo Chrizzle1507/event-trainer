@@ -44,7 +44,8 @@ You need no programming knowledge and about ten minutes.
 | Your computer | The way to go |
 | --- | --- |
 | Windows | Download one file and double-click it, see [Windows](#windows) |
-| Mac | Install Python, download the folder, double-click, see [macOS](#macos) |
+| Mac | Download one file, unpack it and double-click it, see [macOS](#macos) |
+| Linux | Install Python and download the folder, see [Linux](#linux) |
 
 ### Windows
 
@@ -70,6 +71,20 @@ Your data is kept in the `data` folder inside. It is separate from the data of t
 
 ### macOS
 
+1. **Download** the file for your Mac. The Apple menu, **About This Mac**, tells you which one you have:
+   - "Chip Apple M1" or newer: [Event-TRAINer-Mac.zip](https://github.com/Chrizzle1507/event-trainer/releases/latest/download/Event-TRAINer-Mac.zip)
+   - "Processor Intel": [Event-TRAINer-Mac-Intel.zip](https://github.com/Chrizzle1507/event-trainer/releases/latest/download/Event-TRAINer-Mac-Intel.zip)
+2. **Unpack it** with a double-click, if Safari has not done that already, and move `Event-TRAINer` to a place where it
+   can stay, for example your Documents folder.
+3. **Double-click it.** The program is not signed, so macOS blocks it the first time. Close the message, open
+   **System Settings, Privacy & Security**, scroll down, choose **Open Anyway** and confirm with your password.
+4. A terminal window opens, and after a few seconds (longer the first time) your browser shows the app.
+
+Your data is kept in `Library/Application Support/Event TRAINer` in your home folder.
+
+<details>
+<summary>Mac with Python, for the newest state of the code</summary>
+
 1. **Install Python.** Download it from <https://www.python.org/downloads/> (version 3.12 or newer), open the file and
    click through the installation.
 2. **Download the app.** On the [project page](https://github.com/Chrizzle1507/event-trainer) click the green
@@ -81,19 +96,23 @@ Your data is kept in the `data` folder inside. It is separate from the data of t
 5. A terminal window opens. The first start installs what the app needs and takes a minute or two. Then your browser
    opens <http://127.0.0.1:8771>.
 
+Your data is kept in the `data` folder inside. It is separate from the data of the program above.
+
+</details>
+
 ### Linux
 
 Install Python 3.12 or newer, then run `bash start.command` in the folder of the app.
 
 ### Every day
 
-- **Start**: double-click `Event-TRAINer.exe`, `start.bat` or `start.command` again.
+- **Start**: double-click `Event-TRAINer`, `start.bat` or `start.command` again.
 - **Stop**: close the black window (or the terminal window). The browser page alone does not run the app.
-- **Update the Windows program**: stop it and replace the file with the new one. Your data stays.
+- **Update the program**: stop it and replace the file with the new one. Your data stays.
 - **Update the folder**: download the ZIP again and unpack it into a new folder. Stop the app and copy the `data` folder
   from the old folder into the new one, it holds your training, your plan and the Garmin sign-in. If you use your own
   photos, copy those from `static` as well.
-- **Remove**: delete the file or the folder, and for the Windows program also `%LOCALAPPDATA%\Event TRAINer`.
+- **Remove**: delete the file or the folder, and for the program also the data folder named above.
 
 ### If it does not start
 
@@ -101,11 +120,11 @@ Install Python 3.12 or newer, then run `bash start.command` in the folder of the
 | --- | --- |
 | "Python was not found" or "Python 3.12 or newer is needed" | Install the newest version from python.org and start again |
 | "The packages could not be installed" | Check your internet connection and start again |
-| The browser says the page cannot be reached | Wait ten seconds and reload. The black window has to stay open |
+| The browser says the page cannot be reached | Wait ten seconds and reload. The black window (or the terminal window) has to stay open |
 | "address already in use" or "only one usage of each socket address" | The app is already running in another window |
 
-The app is developed on Windows. The automatic tests also run on Linux and macOS, but nobody has tried it on a real Mac
-yet. If something breaks, please open an issue.
+The app is developed on Windows. The Mac programs are built and started automatically on Macs at GitHub, but nobody has
+clicked through them on a real Mac yet. If something breaks, please open an issue.
 
 ## First steps
 

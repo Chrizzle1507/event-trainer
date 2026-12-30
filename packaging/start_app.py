@@ -1,4 +1,4 @@
-"""Start of the Windows program: no Python needed, the data lives in the user's own folder."""
+"""Start of the programs for Windows and Mac: no Python needed, the data lives in the user's own folder."""
 import multiprocessing
 import os
 import socket
@@ -13,7 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))     # only matte
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("EVENT_TRAINER_PORT", "8771"))
-DATA = Path(os.environ.get("EVENT_TRAINER_DATA") or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Event TRAINer")
+HOME = Path.home() / "Library" / "Application Support" if sys.platform == "darwin" else Path(os.environ.get("LOCALAPPDATA", str(Path.home())))
+DATA = Path(os.environ.get("EVENT_TRAINER_DATA") or HOME / "Event TRAINer")
 
 
 def running(port: int) -> bool:

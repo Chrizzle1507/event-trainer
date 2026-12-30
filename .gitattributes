@@ -1,4 +1,5 @@
 # a Mac cannot run the script with Windows line endings
 *.command text eol=lf
+*.sh text eol=lf
 # Windows reads batch files best with its own line endings
 *.bat text eol=crlf

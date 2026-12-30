@@ -1,14 +1,30 @@
-name: Windows program
-# A tag like v1.0 builds Event-TRAINer.exe and offers it under Releases. "Run workflow" only builds it.
+name: Programs
+# A tag like v1.0 builds the programs for Windows and Mac and offers them under Releases.
+# Changes to the packaging and "Run workflow" only build and test them.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths: ["packaging/**", ".github/workflows/release.yml", "requirements.txt"]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, file: Event-TRAINer.exe }
+          - { os: macos-15, file: Event-TRAINer-Mac.zip }
+          - { os: macos-15-intel, file: Event-TRAINer-Mac-Intel.zip }
+    name: ${{ matrix.file }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      EVENT_TRAINER_PORT: 8795
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -16,23 +32,64 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
       - run: python -m unittest
-      - run: packaging\build.bat
+      - name: Build for Windows
+        if: runner.os == 'Windows'
+        run: packaging\build.bat
         shell: cmd
-      - name: Start the program and open its pages
-        shell: bash
+      - name: Build for Mac
+        if: runner.os == 'macOS'
         run: |
-          export EVENT_TRAINER_PORT=8795 EVENT_TRAINER_DATA="$RUNNER_TEMP/data"
-          ./dist/Event-TRAINer.exe --no-browser &
+          packaging/build.sh
+          ditto -c -k dist/Event-TRAINer "dist/${{ matrix.file }}"
+          rm dist/Event-TRAINer
+          ditto -x -k "dist/${{ matrix.file }}" dist
+          file dist/Event-TRAINer
+          codesign --verify --verbose dist/Event-TRAINer
+          oldest=$(find "$(python -c 'import sys; print(sys.prefix)')" \( -name '*.so' -o -name '*.dylib' \) -print0 | xargs -0 otool -l | awk '$1 == "minos" {print $2}' | sort -V | tail -1)
+          echo "::notice title=${{ matrix.file }}::Needs macOS $oldest or newer, built on $(python -c 'import sysconfig; print(sysconfig.get_platform())')"
+      - name: Start the program and open its pages
+        run: |
+          program=./dist/Event-TRAINer; [ "$RUNNER_OS" = Windows ] && program+=.exe
+          "$program" --check
+          export EVENT_TRAINER_DATA="$RUNNER_TEMP/data"
+          "$program" --no-browser &
           curl -s --retry 60 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8795/
           for page in / /plan /static/app.js /static/style.css /api/status; do curl -sf -o /dev/null "http://127.0.0.1:8795$page"; done
-          taskkill //F //IM Event-TRAINer.exe
+          ls "$EVENT_TRAINER_DATA/trainer.db"
+          if [ "$RUNNER_OS" = Windows ]; then taskkill //F //IM Event-TRAINer.exe; else pkill -HUP Event-TRAINer; fi
+          sleep 3
+          ! curl -s -o /dev/null http://127.0.0.1:8795/
       - uses: actions/upload-artifact@v4
         with:
-          name: Event-TRAINer
-          path: dist/Event-TRAINer.exe
+          name: ${{ matrix.file }}
+          path: dist/${{ matrix.file }}
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/Event-TRAINer.exe --verify-tag --title "Event TRAINer $GITHUB_REF_NAME" --notes "Windows program, no Python needed. Download Event-TRAINer.exe and double-click it. It is not signed, so Windows may warn you at the first start - choose More info, Run anyway. Your data stays in %LOCALAPPDATA%\\Event TRAINer."
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'EOF'
+          No Python needed. Download the file for your computer and double-click it.
+
+          | Your computer | File |
+          | --- | --- |
+          | Windows | Event-TRAINer.exe |
+          | Mac with an Apple chip (M1 or newer) | Event-TRAINer-Mac.zip |
+          | Mac with an Intel processor | Event-TRAINer-Mac-Intel.zip |
+
+          The programs are not signed, so Windows and macOS warn you at the first start. The
+          [guide](https://github.com/Chrizzle1507/event-trainer#install-and-start) shows what to click.
+          Your data stays on your computer and survives an update.
+          EOF
+          gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Event TRAINer $GITHUB_REF_NAME" --notes-file notes.md
