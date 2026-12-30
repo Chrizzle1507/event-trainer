@@ -5,9 +5,8 @@ import datetime as dt
 from typing import Any
 
 from . import analytics
+from .checks import runs_needed
 from .i18n import DAY_NAMES, day as short_day, num, tr
-
-RACE_NAME = {21.0975: tr("a half marathon"), 42.195: tr("a marathon")}
 
 
 def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
@@ -58,9 +57,9 @@ def race_prep(goal: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] | None:
-    """Honest, data-driven verdict for a goal — separates FITNESS potential (from
-    all historical best efforts) from TRAINING adequacy (the configured week).
+def recommendation(goal: dict[str, Any], cfg: dict[str, Any], hours: float) -> dict[str, Any] | None:
+    """Honest, data-driven verdict for a goal: what your best efforts say, and what the planned
+    training (`hours` = a normal week of it) can add. Weak points of the plan are in checks.py.
     Every plan gets one. Levels: ok(realistic) / tight(ambitious) / risk(unrealistic)."""
     if goal.get("is_default"):
         return None
@@ -71,7 +70,6 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
     weeks = max(1, days / 7)
     sessions = cfg.get("sessions") or {}
     runs, bikes = sessions.get("run", 0), sessions.get("bike", 0)
-    hours = cfg.get("weekly_hours", 8)
     is_tri = goal.get("sport") == "tri"
 
     def _pred_for(projection):
@@ -95,7 +93,7 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
         if pred_trained and pv and race >= 5:        # Daniels equivalent = fully trained; never rosier
             pred_trained = max(pred_trained, round(analytics.vdot_race_time(pv, race)))
 
-    reasons, actions, level = [], [], "ok"
+    reasons, level = [], "ok"
 
     # ---- 1) goal time vs current fitness potential ----
     if gt and pred and race >= 5:
@@ -171,39 +169,24 @@ def recommendation(goal: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any] 
             projected = max(projected, round(analytics.vdot_race_time(vo2, race)))
         rr = f"{runs}→{runs_late}" if runs_late > runs else f"{runs}"
         block = (tr("{weeks:.0f} weeks with {rr} run / {bikes} bike sessions", weeks=weeks, rr=rr, bikes=bikes)
-                 if is_tri else tr("{weeks:.0f} weeks with {rr} runs", weeks=weeks, rr=rr) + (f", {hours} h" if hours else ""))
+                 if is_tri else tr("{weeks:.0f} weeks with {rr} runs", weeks=weeks, rr=rr) + (tr(", about {hours} h", hours=num(hours, 0)) if hours else ""))
         endur = tr(" (including the endurance from the long runs)") if pred_trained < pred - 30 else ""
         reasons.append(tr("Training goal: with the planned block ({block}), ~{a} would be possible on race day at "
                           "best{endur}. Your best efforts so far point to ~{b}.", block=block, a=hms(projected), endur=endur, b=hms(pred)))
 
     # ---- 2) training adequacy for the goal ----
-    need_runs = 4 if race >= 30 else 3 if race >= 18 else 2
+    need_runs = runs_needed(race)
     ramp_to = int(cfg.get("run_ramp_to") or 0)
     if not is_tri and runs < need_runs:
         if ramp_to >= need_runs:
             reasons.append(tr("Runs: {runs}/week now, an increase to {ramp_to} is planned. That is enough for the goal.", runs=runs, ramp_to=ramp_to))
         else:
             level = "tight" if level == "ok" else level
-            actions.append(tr("{runs} runs per week are not much for {a}. {need_runs} or more would be better, for example "
-                              "by adding one from the build phase on.", runs=runs, a=RACE_NAME.get(race, f"{race:g} km"), need_runs=need_runs))
-    min_hours = 7 if race >= 30 else 5 if race >= 18 else 4
     ambitious = bool(gt and pred and (pred - gt) / pred > (min(0.10, 0.006 * weeks) * 0.6))
-    if ambitious and hours < min_hours:
+    if ambitious and hours < (7 if race >= 30 else 5 if race >= 18 else 4):
         level = "tight" if level == "ok" else level
-        actions.append(tr("{hours} h per week are tight for this goal time. {min_hours}–{a} h would be better.", hours=hours, min_hours=min_hours, a=min_hours + 3))
-    if is_tri and (runs < 2 or bikes < 2):
-        actions.append(tr("For a triathlon, at least 2 run and 2 bike sessions make sense (plus 1 brick)."))
-    # capacity: only endurance/quality sessions need their own day. Kraft/Core
-    # (strength) can piggyback on an easy day or be dropped — don't count it,
-    # otherwise it would claim "X sessions on Y training days" for no reason.
-    endurance = sum(v for k, v in sessions.items() if k != "strength")
-    rest_days = max(1, int(cfg.get("rest_days", 1)))
-    train_days = 7 - rest_days
-    if endurance > train_days:
-        actions.append(tr("{endurance} endurance sessions on {train_days} training days. That only works with two "
-                          "sessions on one day or fewer rest days.", endurance=endurance, train_days=train_days))
 
-    if not reasons and not actions:
+    if not reasons:
         reasons.append(tr("The plan fits your current level."))
     verdict = {"ok": tr("Realistic"), "tight": tr("Ambitious"), "risk": tr("Unrealistic")}[level]
-    return {"level": level, "verdict": verdict, "reasons": reasons, "actions": actions}
+    return {"level": level, "verdict": verdict, "reasons": reasons, "ambitious": ambitious}

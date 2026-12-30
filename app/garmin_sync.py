@@ -647,6 +647,22 @@ def _steps_for_bike(session: dict, ftp: int | None) -> list:
     return steps
 
 
+def measure(session: dict, paces: dict | None, ftp: int | None) -> tuple[float, float]:
+    """(minutes, km) of the steps the watch would get, so that the card says the same."""
+    run = session.get("sport") == "run"
+
+    def walk(step) -> tuple[float, float]:
+        if hasattr(step, "numberOfIterations"):
+            parts = [walk(s) for s in step.workoutSteps]
+            return step.numberOfIterations * sum(p[0] for p in parts), step.numberOfIterations * sum(p[1] for p in parts)
+        lo, hi, value = getattr(step, "targetValueOne", None), getattr(step, "targetValueTwo", None), step.endConditionValue or 0
+        speed = (lo + hi) / 2 if run and lo and hi else 2.9 if run else 28 / 3.6        # m/s
+        return (value, value * speed) if step.endCondition["conditionTypeKey"] == "time" else (value / speed, value)
+
+    steps = [walk(s) for s in (_steps_for_run(session, paces or {}) if run else _steps_for_bike(session, ftp))]
+    return sum(s[0] for s in steps) / 60, sum(s[1] for s in steps) / 1000
+
+
 def _est_secs(det: dict) -> int:
     """Rough workout duration in seconds from the session's dur string."""
     s = (det or {}).get("dur", "") or ""
@@ -657,7 +673,7 @@ def _est_secs(det: dict) -> int:
     return int(val * 3600) if "h" in s else int(val * 60)
 
 
-PUSHABLE_KINDS = ("easy", "recovery", "endurance", "long", "quality")
+PUSHABLE_KINDS = ("easy", "recovery", "endurance", "long", "quality", "opener")
 
 
 def pushable(day: dict) -> bool:

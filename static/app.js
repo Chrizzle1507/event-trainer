@@ -181,7 +181,7 @@ async function loadDashboard() {
 $("#dashPeriod").onchange = e => { dashWeeks = +e.target.value; loadDashboard(); };
 
 let lastSuggest = null, lastAnchorDate = null;
-const PUSHABLE = ["easy", "recovery", "endurance", "long", "quality"];
+const PUSHABLE = ["easy", "recovery", "endurance", "long", "quality", "opener"];
 const canPush = d => d && !d.done && (d.sport === "run" || d.sport === "bike") && PUSHABLE.includes(d.kind);
 function renderSuggest(s) {
   if (!s) return;
@@ -302,7 +302,7 @@ function phaseLine(ph, after) {
   if (after) return `<p class="muted week-sub">${T`Recovery after ${esc(after.name)} until ${fmtDateShort(after.until)}`}</p><p class="muted week-why">${after.text}</p>`;
   if (!ph) return "";
   if (ph.focus) return `<p class="muted week-sub">${ph.block ? T`${ph.name}, week ${ph.week_no} of ${ph.total}` + (ph.deload ? T`. Easier week` : "") : ph.name}</p>${ph.why.map(w => `<p class="muted week-why">${w}</p>`).join("")}`;
-  return `<p class="muted week-sub">${T`${ph.phase}, week ${ph.week_no} of ${ph.total}`}${ph.deload ? T`. Recovery week` : ""}${ph.ramp_start ? T`. ${ph.runs} runs from now on` : ""}</p>`;
+  return `<p class="muted week-sub">${T`${ph.phase}, week ${ph.week_no} of ${ph.total}`}${ph.deload ? T`. Recovery week` : ""}${ph.ramp_start ? T`. ${ph.runs} runs from now on` : ""}</p>${ph.why.map(w => `<p class="muted week-why">${w}</p>`).join("")}`;
 }
 function dayCard(d) {
   const rest = d.kind === "rest", det = d.detail || {};
@@ -1181,10 +1181,10 @@ async function showFocus() {
   const seq = ++planReqSeq, o = await api("/api/focus");
   if (seq !== planReqSeq) return;
   const now = o.weeks.find(w => w.current), bare = t => t.replace(/^(Rad|Bike) – /, "");
-  $("#planView").innerHTML = `<div class="plan-top"><div><h1>${o.name}</h1>
+  $("#planView").innerHTML = `<div class="plan-top"><div><h1>${esc(o.name)}</h1>
       <p class="meta">${o.after ? T`Easy after ${esc(o.after.name)}. The first block starts on ${fmtDateShort(o.start)}` : T`Block ${o.block}, week ${now?.no || 1} of ${o.weeks.length}`}</p></div></div>${o.after ? stagesHTML(o.after.stages) : ""}
     <div class="panel"><div class="rows">${o.weeks.map(w => `<div class="row focus-week ${w.past ? "past" : ""}">
-      <span class="focus-w"><b>${T`Week ${w.no}`}</b><span class="muted">${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}${w.easy ? `, ${T`easier`}` : ""}</span></span>
+      <span class="focus-w"><b>${T`Week ${w.no}`}</b><span class="muted">${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}${w.back ? `, ${T`easy start after the break`}` : w.easy ? `, ${T`easier`}` : ""}</span></span>
       <span class="grow">${w.keys.map(k => `<span class="focus-s">${sportIcon(k.sport, "quality")}<span>${cap(bare(k.title))} <b>${k.step}</b></span>${k.result === "done" ? ic("check") : ""}</span>`).join("")}
         ${w.long ? `<span class="focus-s">${sportIcon(w.long.sport, "long")}<span>${w.long.sport === "run" ? T`Long run` : T`Long bike ride`} <b>${w.long.km} km</b></span></span>` : ""}</span></div>`).join("")}</div>
       <p class="muted">${T`Easy sessions, swimming and strength come on top. The coming weeks assume that you complete the hard sessions before.`}</p></div>
@@ -1199,6 +1199,17 @@ async function delEvent(id, btn) {
 }
 
 const distName = km => ({ 5: "5 km", 10: "10 km", 21.0975: T`Half marathon`, 42.195: "Marathon" }[km] || `${num(km)} km`);
+// weak points of the plan: open until you close them, then only new ones open the box again
+const checksKey = id => `planChecks_${id}`;
+function checksHTML(xs, id) {
+  if (!xs.length) return "";
+  let seen = []; try { seen = JSON.parse(localStorage.getItem(checksKey(id)) || "[]"); } catch {}
+  return `<details class="fold" ${xs.some(x => !seen.includes(x.id)) ? "open" : ""} ontoggle="seenChecks(this, ${id}, '${xs.map(x => x.id).join()}')"><summary>${xs.length === 1 ? T`One note on this plan` : T`${xs.length} notes on this plan`}</summary>
+    <ul class="plain-list">${xs.map(x => `<li>${esc(x.text)}</li>`).join("")}</ul></details>`;
+}
+function seenChecks(box, id, keys) {
+  if (!box.open) try { localStorage.setItem(checksKey(id), JSON.stringify(keys.split(","))); } catch {}
+}
 let planReqSeq = 0;
 async function showPlan(id) {
   const seq = ++planReqSeq;
@@ -1214,20 +1225,21 @@ async function showPlan(id) {
     const head = w.phase !== phase ? `<div class="phase"><h2>${w.phase}</h2><span class="muted">${n === 1 ? T`1 week` : T`${n} weeks`}</span></div>` : "";
     phase = w.phase;
     const past = p.weeks.findIndex(x => x.current) > i;
-    const key = w.is_race_week ? T`Race week` : w.after ? T`Recovery after ${esc(w.after.name)}` : [w.deload ? T`Recovery week` : "", w.ramp_start ? T`${w.runs} runs from now on` : "", ...w.key.map(k => k.title.replace(/^(Rad|Bike) – /, "$1: "))].filter(Boolean).join(", ");
+    const key = w.is_race_week ? T`Race week` : w.after ? T`Recovery after ${esc(w.after.name)}` : [w.back ? T`Easy start after the break` : w.deload ? T`Recovery week` : "", w.ramp_start ? T`${w.runs} runs from now on` : "", ...w.key.map(k => k.title.replace(/^(Rad|Bike) – /, "$1: "))].filter(Boolean).join(", ");
     return `${head}<div class="stop ${past ? "done" : ""} ${w.current ? "current" : ""} ${w.deload ? "deload" : ""}">
       <button class="stop-row" aria-expanded="false" onclick="toggleStop(this)">
         <span class="stop-w"><b>${T`Week ${w.week}`}</b><span>${w.current ? T`this week` : T`from ${fmtDateShort(w.date)}`}</span></span>
         <span class="vol" style="--v:${(w.hours / maxH).toFixed(3)}"><i></i>${num(w.hours)} h</span>
         <span class="stop-long">${w.long ? `${w.long.km} km<small>${T` in one go`}</small>` : ""}</span>
         <span class="stop-key">${key}${w.started ? `${key ? ". " : ""}${T`${w.done_count} of ${w.sessions} done`}` : ""}</span>${ic("chev")}</button>
-      <div class="stop-days hidden">${w.sessions_list.map(s => `<div class="sess ${s.done ? "is-done" : ""}"><span class="dow">${s.second ? "" : s.day}</span>${sportIcon(s.sport, s.rest ? "rest" : s.kind)}
+      <div class="stop-days hidden">${w.why.map(x => `<p class="muted">${x}</p>`).join("")}${w.sessions_list.map(s => `<div class="sess ${s.done ? "is-done" : ""}"><span class="dow">${s.second ? "" : s.day}</span>${sportIcon(s.sport, s.rest ? "rest" : s.kind)}
         <div>${s.rest ? `<span class="muted">${T`Rest day`}</span>` : `<b>${esc(shortTitle(s))}</b>${s.done ? ` <span class="sess-done">${T`done`}</span>` : ""} <span class="muted">${[s.dist, s.dur].filter(Boolean).join(", ")}</span><p>${cap(s.text || "")}</p>${exercises(s)}`}</div></div>`).join("")}</div></div>`;
   }).join("");
   view.innerHTML = `<div class="plan-top">
       <div><h1>${esc(ev.name)}</h1><p class="meta">${fmtDate(ev.date)}, ${ev.sport === "run" ? distName(ev.target_distance_km) : `${SPORT_LABEL[ev.sport]}, ${num(ev.target_distance_km)} km`}${ev.goal_time_s ? T`, goal ${fmtHMS(ev.goal_time_s)}` : ""}</p></div>
       ${days > 0 ? `<div class="plan-days"><b>${days}</b><span>${T`days to go`}</span></div>` : ""}</div>
-    ${rec ? `<details class="fold"><summary><span>${T`Goal: `}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${[...rec.reasons, ...rec.actions].map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
+    ${rec ? `<details class="fold"><summary><span>${T`Goal: `}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
+    ${checksHTML(p.checks, ev.id)}
     ${racePrepHTML(p.race_prep, false)}
     <details class="fold"><summary>${T`Set up your training week`}</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>

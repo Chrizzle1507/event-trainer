@@ -21,7 +21,6 @@ def _taper_weeks(sport: str, target_km: float) -> int:
         if target_km >= 18:
             return 2
         return 1
-    # bike
     return 2 if target_km >= 100 else 1
 
 

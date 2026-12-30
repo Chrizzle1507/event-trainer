@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import json
+import os
 import re
 import threading
 from contextvars import ContextVar
@@ -67,6 +68,21 @@ def cached(fn: Callable[..., Any]) -> Callable[..., Response]:
 
 
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+# Other websites must not reach the app through your browser: only its own address is answered (against DNS
+# rebinding), and only its own page may change something. EVENT_TRAINER_HOSTS adds more names, separated by commas.
+HOSTS = {"127.0.0.1", "localhost", "[::1]"} | {h.strip().lower() for h in os.environ.get("EVENT_TRAINER_HOSTS", "").split(",") if h.strip()}
+
+
+@app.middleware("http")
+async def only_own_page(request: Request, call_next: Callable[..., Any]) -> Response:
+    host = request.headers.get("host", "").lower()
+    origin = request.headers.get("origin")
+    foreign = (origin is not None and origin.lower().partition("://")[2] != host) or request.headers.get("sec-fetch-site") == "cross-site"
+    if re.sub(r":\d+$", "", host) not in HOSTS or (foreign and request.method not in ("GET", "HEAD")):
+        return JSONResponse({"detail": "Not allowed from here."}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")

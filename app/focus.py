@@ -12,7 +12,7 @@ import json
 from itertools import permutations
 from typing import Any
 
-from . import analytics, db, insights, recovery
+from . import analytics, comeback, db, insights, recovery
 from .i18n import tr
 
 FOCUS = {
@@ -309,19 +309,29 @@ def _after_event(k: str, cfg: dict[str, Any]) -> dict[str, Any]:
             "hard": {"run": [], "bike": []}, "why": []}
 
 
+def _after_break(info: dict[str, Any], hist: dict[str, Any], monday: dt.date) -> dict[str, Any]:
+    """No hard sessions right after a break."""
+    easy = comeback.easy_sports(hist, monday)
+    hit = {s: x for s, x in easy.items() if info["hard"].get(s)}
+    if not hit:
+        return info
+    return {**info, "easy": list(easy), "hard": {s: [] if s in easy else h for s, h in info["hard"].items()}, "scale": min(info["scale"], .75),
+            "why": [comeback.text(easy)]}
+
+
 def context(cfg: dict[str, Any], monday: dt.date, e_min: float | None) -> dict[str, Any]:
     """This week and the next one, in the same form as the phases of an event plan."""
     k, today = key(cfg), dt.date.today()
     start, _ = _start(max(today, monday))               # also asked for the week after an event that is still to come
     this_monday = _monday(today)
     played = _replay(k, cfg.get("sessions") or {}, start, max(start, this_monday))
-    by = {w["monday"]: w for w in played["weeks"]}
+    by, hist = {w["monday"]: w for w in played["weeks"]}, comeback.history()
 
     def info(mon: dt.date) -> dict[str, Any]:
         if mon < start:
             return _after_event(k, cfg)
         week = by.get(mon) or {**shape(k, cfg.get("sessions") or {}, (mon - start).days // 7), "levels": played["weeks"][-1]["levels"], "before": {}}
-        return _info(k, cfg, week, min(mon, this_monday), played["acts"], e_min or 6.5)
+        return _after_break(_info(k, cfg, week, min(mon, this_monday), played["acts"], e_min or 6.5), hist, mon)
 
     return {"this": info(monday), "next": info(monday + dt.timedelta(weeks=1))}
 
@@ -379,13 +389,14 @@ def overview(cfg: dict[str, Any], paces: dict[str, Any] | None, ftp: int | None)
     idx = max(0, (this_monday - start).days // 7)
     first = start + dt.timedelta(weeks=idx // WEEKS * WEEKS)
     out["block"] = idx // WEEKS + 1
-    level: dict[str, int] = {}
+    level, hist = {}, comeback.history()
     for i in range(WEEKS):
         mon = first + dt.timedelta(weeks=i)
         week = by[mon] if mon <= max(start, this_monday) else {**shape(k, sessions, idx // WEEKS * WEEKS + i), "levels": dict(level), "result": {}}
+        easy = comeback.easy_sports(hist, mon) if mon >= this_monday else {}
         keys = []
         for sport, families in week["hard"].items():
-            for f in families:
+            for f in families if sport not in easy else []:
                 wo = workout(f, week["levels"][f], week["easy"], idx // WEEKS * WEEKS + i, paces, ftp)
                 keys.append({"sport": sport, "title": wo["_title"], "step": wo["step"], "result": week["result"].get(f)})
         level = dict(week["levels"])
@@ -395,5 +406,6 @@ def overview(cfg: dict[str, Any], paces: dict[str, Any] | None, ftp: int | None)
                     level[f] = min(level[f] + 1, len(LADDER[f]) - 1)
         km = _long(week["long"], k, week["easy"], min(mon, this_monday), played["acts"], (paces or {}).get("e_min") or 6.5) if week["long"] else None
         out["weeks"].append({"no": i + 1, "date": mon.isoformat(), "easy": week["easy"], "current": mon == this_monday, "past": mon < this_monday,
+                             "back": any(week["hard"].get(s) for s in easy),
                              "keys": keys, "long": {"sport": week["long"], "km": km} if week["long"] else None})
     return out

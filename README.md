@@ -13,7 +13,10 @@ The interface speaks English and German (switch it in the settings).
 
 - **Today**: the session of the day, the week at a glance, weekly volume, form and a 12-week calendar
 - **Plan**: week by week up to a run, ride or triathlon, with a check of your goal time, a race-day plan
-  and an easy way back in the days after the race
+  and an easy way back in the days after the race. 5 and 10 km, half marathon and marathon get their own sessions.
+  Notes tell you about weak points of a plan, for example too few runs or too little time
+- **What you really did counts**: the long run grows by about 10 % over your longest run of the last 30 days, and
+  after a break of two weeks or more training starts again easy
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
@@ -94,7 +97,9 @@ Export your activity list as CSV in Garmin Connect and enter the folder under
 - Your Garmin password is used once to sign in and is not stored. A session token is kept in `data/.garmin_token/`.
 - The page loads fonts from Google, Chart.js from jsDelivr, Leaflet from unpkg and map tiles from
   OpenStreetMap. These services see your IP address, and the tile server sees which map area you look at.
-- The app has no login of its own. Keep it on `127.0.0.1` and do not expose it to the internet.
+- The app has no login of its own. Keep it on `127.0.0.1` and do not expose it to the internet. It only answers under
+  `127.0.0.1` and `localhost`, and other websites cannot change anything. If you need another name in your own
+  network, set `EVENT_TRAINER_HOSTS`, for example `EVENT_TRAINER_HOSTS=my-pc.local`.
 
 ## Good to know
 
@@ -118,6 +123,8 @@ app/
   main.py          API and pages
   suggestions.py   today, the week and the full plan, reshuffling, hints
   workouts.py      the sessions themselves, with paces, watts and exercises
+  comeback.py      long runs and breaks: what you really trained
+  checks.py        notes on weak points of a plan
   planner.py       phases, weekly volume, recovery weeks
   focus.py         training without an event
   recovery.py      the days after a race
@@ -131,7 +138,10 @@ app/
   db.py            SQLite storage
 templates/         index.html
 static/            app.js, style.css, graphics
+tests/             a made-up runner, run them with: python -m unittest
 ```
+
+The tests use their own database and never touch your data. GitHub runs them on Windows, macOS and Linux after every push.
 
 Built with FastAPI, SQLite and plain JavaScript, without a build step.
 

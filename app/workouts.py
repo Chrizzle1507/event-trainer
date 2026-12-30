@@ -74,10 +74,11 @@ def _scale_detail(det: dict[str, str], f: float) -> dict[str, str]:
 
 
 def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: int,
-                 week: int = 0) -> dict[str, str]:
+                 week: int = 0, race: float = 42.195) -> dict[str, str]:
     """A specific, phase- and progression-aware running workout (Pfitzinger/Daniels-style).
 
-    role: 'long' | 'q1' (threshold/LT) | 'q2' (intervals/VO2max). rel = 0..1 overall
+    role: 'long' | 'q1' (threshold/LT) | 'q2' (intervals/VO2max) | 'opener' (race week). `race` = the running
+    distance trained for: up to 15 km, half marathon and marathon get their own sessions. rel = 0..1 overall
     progression so reps/volume grow week to week; paces come from the athlete's data.
     `week` rotates between real workout variants so consecutive weeks aren't
     carbon copies — the same physiological target, different session.
@@ -85,6 +86,8 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
     e_min = p.get("e_min", 5.6) if p else 5.6
     P = (lambda k, d: (p or {}).get(k, d))
     T, I, MP, HM, E = P('T', '4:05'), P('I', '3:49'), P('MP', '4:20'), P('T', '4:12'), P('E', '5:30')
+    TEN, FAST, RP = P('P10', '3:55'), P('F', '3:40'), P('RP', MP)     # 10k pace, faster than 5k pace, race pace
+    short, half = race < 15, 15 <= race < 30
 
     def pick(variants):  # rotate within each list by week
         t = variants[week % len(variants)]
@@ -93,29 +96,43 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
     if role == "long":
         km = long_km
         mins = round(km * e_min)
-        if phase == "Base":
+        if phase == "Peak" and km < 18 and not short and not half:
+            phase = "Build"                          # too short for long blocks at race pace
+        if phase == "Build" and km < 12 and not short:
+            phase = "Base"
+        if phase == "Base" or (short and phase != "Taper"):
             variants = [
                 (tr("Long run (easy)"), f"~{mins} min", f"{km} km", tr("steady all the way at {E}/km (zone 2), aerobic base.", E=E)),
                 (tr("Long run (progressive)"), f"~{mins} min", f"{km} km", tr("first half easy, second half building steadily to {E}/km.", E=E)),
                 (tr("Long run + strides"), f"~{mins} min", f"{km} km", tr("easy at {E}/km, then 6×100 m strides to finish fresh.", E=E)),
             ]
+            if phase != "Base":
+                variants.append((tr("Long run (fast finish)"), f"~{mins} min", f"{km} km", tr("steady, the last {n} km quick towards half marathon pace ({HM}/km).", n=min(3, km // 4), HM=HM)))
+        elif half and phase in ("Build", "Peak"):
+            n = _lerp(rel, 3, 6) if phase == "Build" else _lerp(rel, 5, 8)
+            n = min(n, km // 2)
+            variants = [
+                (tr("Long run (easy)"), f"~{mins} min", f"{km} km", tr("steady all the way at {E}/km (zone 2), aerobic base.", E=E)),
+                (tr("Long run + {n} km at half marathon pace", n=n), f"~{mins} min", f"{km} km", tr("easy, the last {n} km at half marathon pace ({RP}/km).", n=n, RP=RP)),
+                (tr("Long run (half marathon blocks)"), f"~{mins} min", f"{km} km", tr("{a}×2 km at half marathon pace ({RP}/km) spread out, the rest easy.", a=max(2, n // 2), RP=RP)),
+            ]
         elif phase == "Build":
-            mp = _lerp(rel, 4, 12)
+            mp = min(_lerp(rel, 4, 12), km // 2)
             variants = [
                 (tr("Long run + {mp} km at MP", mp=mp), f"~{mins} min", f"{km} km", tr("easy, the last {mp} km at marathon pace ({MP}/km).", mp=mp, MP=MP)),
                 (tr("Long run (negative split)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} brisk, towards marathon pace ({MP}/km).", a=max(2, km - mp), km=km, MP=MP)),
                 (tr("Long run (MP blocks)"), f"~{mins} min", f"{km} km", tr("{a}×2 km at marathon pace ({MP}/km) spread out, the rest easy.", a=max(2, mp // 2), MP=MP)),
-                (tr("Long run (fast finish)"), f"~{mins} min", f"{km} km", tr("steady, the last 3 km quick towards half marathon pace ({HM}/km).", HM=HM)),
+                (tr("Long run (fast finish)"), f"~{mins} min", f"{km} km", tr("steady, the last {n} km quick towards half marathon pace ({HM}/km).", n=3, HM=HM)),
             ]
         elif phase == "Peak":
-            block = _lerp(rel, 12, 18); a = max(2, km - block)
+            block = min(_lerp(rel, 12, 18), round(km * .6)); a = max(2, km - block)
             variants = [
                 (tr("Long run (race simulation)"), f"~{mins} min", f"{km} km", tr("km {a}–{km} at marathon pace ({MP}/km), the rest easy.", a=a, km=km, MP=MP)),
                 (tr("Long run (HM+MP combo)"), f"~{mins} min", f"{km} km", tr("5 km @ half marathon pace ({HM}/km) in the middle, then {a} km @ MP ({MP}/km).", HM=HM, a=max(3, block // 2), MP=MP)),
                 (tr("Long run (long MP blocks)"), f"~{mins} min", f"{km} km", tr("3×{a} km @ marathon pace ({MP}/km), 2 km easy in between.", a=max(3, block // 3), MP=MP)),
             ]
         else:  # Taper
-            variants = [(tr("Long run (taper)"), f"~{mins} min", f"{km} km", tr("short and easy, pick it up to {MP}/km for the last 3 km.", MP=MP))]
+            variants = [(tr("Long run (taper)"), f"~{mins} min", f"{km} km", tr("short and easy, pick it up to {MP}/km for the last 3 km.", MP=RP))]
         out = pick(variants)
         if phase in ("Build", "Peak") and km >= 20:  # the gut needs training too
             out["text"] += tr(" Practise fuelling: from ~40 min on, every 30 min one gel and a sip of water, as on race "
@@ -133,6 +150,14 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
             ])
         if phase == "Build":
             b = _lerp(rel, 12, 20)
+            if short or half:
+                return pick([
+                    (tr("LT intervals (threshold)"), "~60 min", "~12 km", tr("15 min warm-up · 2×{b} min at threshold ({T}/km), 3 min jog · cool-down.", b=b, T=T)),
+                    (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=max(3, b // 4), T=T)),
+                    (tr("Kilometres at 10k pace"), "~55 min", "~11 km", tr("15 min warm-up · {a}×1 km @ 10k pace ({TEN}/km), 90 s jog · cool-down.", a=max(4, b // 3), TEN=TEN)) if short else
+                    (tr("Half marathon pace blocks"), "~60 min", "~12 km", tr("15 min warm-up · {a}×2 km at half marathon pace ({RP}/km), 2 min jog · cool-down.", a=max(3, b // 4), RP=RP)),
+                    (tr("Continuous tempo run"), "~60 min", "~12 km", tr("15 min warm-up · {a} min non-stop at threshold pace ({T}/km) · cool-down.", a=b + 4, T=T)),
+                ])
             return pick([
                 (tr("LT intervals (threshold)"), "~60 min", "~12 km", tr("15 min warm-up · 2×{b} min at threshold ({T}/km), 3 min jog · cool-down.", b=b, T=T)),
                 (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=max(3, b // 4), T=T)),
@@ -142,13 +167,33 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
             ])
         if phase == "Peak":
             km = _lerp(rel, 6, 10)
+            if short:
+                n, dist = (_lerp(rel, 4, 6), 1) if race < 8 else (_lerp(rel, 3, 5), 2)
+                return pick([
+                    (tr("Race pace intervals"), "~55 min", "~11 km", tr("15 min warm-up · {n}×{dist} km at race pace ({RP}/km), 2 min jog · cool-down.", n=n, dist=dist, RP=RP)),
+                    (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=4, T=T)),
+                    (tr("Short race pace repeats"), "~50 min", "~10 km", tr("15 min warm-up · {n}×{m} m at race pace ({RP}/km), 60 s jog · cool-down.", n=10 if race < 8 else 12, m=400 if race < 8 else 600, RP=RP)),
+                ])
+            if half:
+                return pick([
+                    (tr("Race pace run"), "~65 min", "~13 km", tr("15 min warm-up · {km} km at half marathon pace ({RP}/km) · cool-down.", km=km, RP=RP)),
+                    (tr("Threshold cruise"), "~60 min", "~12 km", tr("15 min warm-up · {a}×5 min @ {T}/km, 60–90 s jog · cool-down.", a=5, T=T)),
+                    (tr("Half marathon pace blocks"), "~60 min", "~12 km", tr("15 min warm-up · {a}×2 km at half marathon pace ({RP}/km), 2 min jog · cool-down.", a=max(4, km // 2), RP=RP)),
+                ])
             return pick([
                 (tr("Race pace run"), "~65 min", "~13 km", tr("15 min warm-up · {km} km at marathon pace ({MP}/km) · cool-down.", km=km, MP=MP)),
                 (tr("Marathon pace blocks"), "~65 min", "~13 km", tr("15 min warm-up · 2×{a} km @ {MP}/km, 3 min jog · cool-down.", a=max(2, km // 2), MP=MP)),
                 (tr("Half marathon pace test"), "~60 min", "~12 km", tr("15 min warm-up · {a} km at half marathon pace ({HM}/km) · cool-down.", a=max(4, km - 2), HM=HM)),
                 (tr("Long MP/HM alternation"), "~70 min", "~14 km", tr("15 min warm-up · {a}×(2 km @ MP {MP} / 1 km @ HM {HM}) · cool-down.", a=max(2, km // 3), MP=MP, HM=HM)),
             ])
-        return pick([(tr("Short opener"), "~35 min", "~7 km", tr("10 min warm-up · 4×1 min brisk ({T}/km) · easy cool-down.", T=T))])
+        # taper: less of it, but still at race pace (Bosquet 2007: cut the volume, keep the intensity)
+        return pick([(tr("Race pace, short"), "~50 min", "~10 km", tr("15 min warm-up · {n}×{dist} km at race pace ({RP}/km), 2 min jog · cool-down.",
+                                                                       n=4 if rel > .65 else 3, dist=1 if short else 2, RP=RP))])
+
+    if role == "opener":  # race week
+        if short:
+            return pick([(tr("Sharpener"), "~30 min", "~6 km", tr("5×1 min brisk ({I}/km) / 2 min easy, to wake up the legs.", I=I))])
+        return pick([(tr("Short opener"), "~40 min", "~8 km", tr("15 min warm-up · 3×1 km at race pace ({RP}/km), 2 min jog · 10 min cool-down.", RP=RP))])
 
     # role == "q2": VO2max / interval family
     if phase == "Base":
@@ -166,17 +211,17 @@ def _run_workout(role: str, phase: str, rel: float, p: dict[str, Any], long_km: 
             (tr("VO₂max 800s"), "~55 min", "~11 km", tr("15 min warm-up · {a}×800 m @ {I}/km (2 min jog) · cool-down.", a=r + 2, I=I)),
             (tr("3-min intervals"), "~55 min", "~11 km", tr("15 min warm-up · {a}×3 min @ {I}/km / 2 min jog · cool-down.", a=max(4, r), I=I)),
             (tr("Yasso 800s"), "~60 min", "~12 km", tr("15 min warm-up · {a}×800 m evenly hard ({I}/km) / 400 m jog · cool-down (Yasso).", a=r + 2, I=I)),
-            (tr("Mile repeats"), "~60 min", "~12 km", tr("15 min warm-up · {a}×1600 m @ 10k pace ({T}/km) (600 m jog) · cool-down.", a=max(3, r - 1), T=T)),
+            (tr("Mile repeats"), "~60 min", "~12 km", tr("15 min warm-up · {a}×1600 m @ 10k pace ({T}/km) (600 m jog) · cool-down.", a=max(3, r - 1), T=TEN)),
         ])
     if phase == "Peak":
         r = _lerp(rel, 5, 6); rep = 1000 if rel < 0.6 else 1200
         return pick([
             (tr("VO₂max intervals"), "~55 min", "~11 km", tr("15 min warm-up · {r}×{rep} m @ {I}/km (2–3 min jog) · cool-down.", r=r, rep=rep, I=I)),
             (tr("1200s @ VO₂max"), "~55 min", "~11 km", tr("15 min warm-up · 5×1200 m @ {I}/km (3 min jog) · cool-down.", I=I)),
-            (tr("400 m sets"), "~50 min", "~10 km", tr("15 min warm-up · 3×(4×400 m) @ {I}/km fast, 200 m jog / 3 min between sets · cool-down.", I=I)),
-            (tr("2000s @ 5-10k"), "~60 min", "~12 km", tr("15 min warm-up · 3×2000 m @ 5–10k pace ({I}/km) (3 min jog) · cool-down.", I=I)),
+            (tr("400 m sets"), "~50 min", "~10 km", tr("15 min warm-up · 3×(4×400 m) @ {I}/km fast, 200 m jog / 3 min between sets · cool-down.", I=FAST)),
+            (tr("2000s @ 5-10k"), "~60 min", "~12 km", tr("15 min warm-up · 3×2000 m @ 5–10k pace ({I}/km) (3 min jog) · cool-down.", I=P('P7', I))),
         ])
-    return pick([(tr("Sharpener"), "~30 min", "~6 km", tr("5×1 min brisk ({I}/km) / 2 min easy, to wake up the legs.", I=I))])
+    return pick([(tr("Short 400s"), "~40 min", "~8 km", tr("15 min warm-up · {n}×400 m @ {I}/km, 200 m jog · 10 min cool-down.", n=8 if rel > .65 else 6, I=I))])
 
 
 def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: int,
@@ -198,6 +243,12 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
         else:
             text = tr("shorter and easy, 3×2 min openers{a}.", a=w(.95, 1.05))
         return {"dur": dur, "dist": f"~{long_km} km", "text": text, "_title": tr("Long bike ride")}
+    if role == "opener":
+        return {"dur": "~40 min", "dist": "~16 km", "_title": tr("Bike – sharpener"),
+                "text": tr("4×1 min brisk{a} / 2 min easy.", a=w(1.05, 1.15))}
+    if role in ("q1", "q2") and phase == "Taper":       # shorter, just as hard
+        return {"dur": "~50 min", "dist": "~23 km", "_title": tr("Bike – short threshold"),
+                "text": tr("15 min warm-up · {n}×6 min at threshold{a} (4 min easy) · cool-down.", n=3 if rel > .65 else 2, a=w(.97, 1.03))}
     if role == "q1":  # sweetspot / threshold
         if phase == "Base":
             r = _lerp(rel, 3, 4)
@@ -214,8 +265,6 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
         if phase == "Peak":
             return {"dur": "~80 min", "dist": "~38 km", "_title": tr("Bike – race watts"),
                     "text": tr("20 min warm-up · 3×12 min at race watts{a} · cool-down.", a=w(.9, .98))}
-        return {"dur": "~45 min", "dist": "~18 km", "_title": tr("Bike – openers"),
-                "text": tr("3×2 min brisk{a} / 3 min easy, to wake up the legs.", a=w(.95, 1.05))}
     if role == "q2":  # the hard trainer session (joint-friendly intensity), rotating
         def pick(vs):
             t = vs[week % len(vs)]
@@ -244,8 +293,6 @@ def _bike_workout(role: str, phase: str, rel: float, ftp: int | None, long_km: i
                 (tr("Bike – 40/20"), "~60 min", "~28 km", tr("15 min warm-up · 3×8×(40 s hard{a} / 20 s easy), 5 min between sets · cool-down.", a=w(1.1, 1.25))),
                 (tr("Bike – short threshold"), "~60 min", "~28 km", tr("15 min warm-up · 3×8 min at threshold{a} (4 min easy) · cool-down.", a=w(.97, 1.03))),
             ])
-        return {"dur": "~40 min", "dist": "~16 km", "_title": tr("Bike – sharpener"),
-                "text": tr("4×1 min brisk{a} / 2 min easy.", a=w(1.05, 1.15))}
     # brick
     return {"dur": "~90 min", "dist": "~40 km + 3 km", "_title": tr("Brick (bike→run)"),
             "text": tr("60–75 min on the bike at race effort{a}, then straight into a 3–5 km run, building to race "
