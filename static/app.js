@@ -151,14 +151,16 @@ function renderToday(s) {
 function renderHints(s) {
   const monday = s.week[0].date, hidden = warnHidden(monday);
   const shown = (s.warnings || []).filter(w => !hidden.includes(w));
-  $("#hintBox").innerHTML = shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
-    <button class="quiet" title="Für diese Woche ausblenden" aria-label="Hinweis für diese Woche ausblenden" onclick="hideWarns('${monday}')">${ic("x")}</button></div>` : "";
+  const missed = s.missed && !hidden.includes(s.missed) ? s.missed : null;
+  $("#hintBox").innerHTML = (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">Rest der Woche neu verteilen</button></div>
+    <button class="quiet" title="Für diese Woche ausblenden" aria-label="Hinweis für diese Woche ausblenden" onclick="hideWarns('${monday}', lastSuggest.missed)">${ic("x")}</button></div>` : "") + (shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
+    <button class="quiet" title="Für diese Woche ausblenden" aria-label="Hinweis für diese Woche ausblenden" onclick="hideWarns('${monday}', ...lastSuggest.warnings)">${ic("x")}</button></div>` : "");
 }
 function warnHidden(monday) {
   try { return JSON.parse(localStorage.getItem(`hideWarn_${monday}`) || "[]"); } catch { return []; }
 }
-function hideWarns(monday) {
-  try { localStorage.setItem(`hideWarn_${monday}`, JSON.stringify(lastSuggest.warnings || [])); } catch {}
+function hideWarns(monday, ...texts) {
+  try { localStorage.setItem(`hideWarn_${monday}`, JSON.stringify([...new Set([...warnHidden(monday), ...texts])])); } catch {}
   renderHints(lastSuggest);
 }
 
@@ -854,8 +856,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=37" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=37" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.svg?v=38" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=38" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {

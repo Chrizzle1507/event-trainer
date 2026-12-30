@@ -933,7 +933,8 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     # consume ideal sessions already covered by fixed TRAINING days.
     # A rest day covers nothing — before, it silently "ate" the easy run.
     remaining = _ideal_sessions(quota, goal["sport"])
-    for kind, sport in fixed.values():
+    covered = [x for iso, f in fixed.items() for x in (day_sum[iso]["sessions"] if iso in day_sum else [f])]
+    for kind, sport in covered:
         if kind == "rest":
             continue
         cls = _cls(kind)
@@ -1116,6 +1117,10 @@ def _day_summary(n_days: int = 9) -> dict[str, dict[str, Any]]:
                               "z45": sum(x["z45"] for x in acts if x["sport"] == sp)}
                          for sp in {x["sport"] for x in acts}},
             "recovery_only": all(x["recovery"] for x in acts),
+            # what each sport of the day was, e.g. run + gym on the same day
+            "sessions": [("quality" if any(x["hard"] for x in xs) else "long" if any(x["long"] for x in xs) else "other", sp)
+                         for sp in sorted({x["sport"] for x in acts}, key=lambda sp: sp != primary["sport"])
+                         if (xs := [x for x in acts if x["sport"] == sp and not x["recovery"]])],
         }
     return out
 
@@ -1321,13 +1326,31 @@ def build() -> dict[str, Any]:
         for i in range(7):
             o = overrides.get((week_monday + dt.timedelta(days=i)).isoformat())
             plan_rows[i] = (o["kind"], o["sport"], o["title"]) if o and o.get("auto") else adj[i][:3]
-        hard_days = [i for i in range(7) if plan_rows[i][0] in ("quality", "opener") and plan_rows[i][1] in ("run", "bike")]
+        def _is_hard(row: tuple) -> bool:
+            return row[0] in ("quality", "opener") and row[1] in ("run", "bike")
 
-        def _workout(wd: int, k: str, sp: str) -> dict[str, str] | None:
+        roles: dict[str, list[str]] = {}     # per sport, in the order of the original week
+        for i in [i for i in range(7) if _is_hard(adj[i])]:
+            roles.setdefault(adj[i][1], []).append("q2" if any(roles.values()) else "q1")
+
+        def _role(wd: int, sp: str) -> str:
+            """q1 or q2. A session moved by "neu verteilen" keeps the role of the one it
+            replaces, so skipped days do not count as already used in that case."""
+            auto = (overrides.get((week_monday + dt.timedelta(days=wd)).isoformat()) or {}).get("auto")
+            n = 0
+            for i in range(wd):
+                day = week_monday + dt.timedelta(days=i)
+                if _is_hard(plan_rows[i]) and plan_rows[i][1] == sp and not (
+                        auto and day < today and day.isoformat() not in day_sum):
+                    n += 1
+            mine = roles.get(sp) or ["q1"]
+            return mine[min(n, len(mine) - 1)]
+
+        def _workout(wd: int, k: str, sp: str, role: str | None = None) -> dict[str, str] | None:
             """The concrete workout of a run/bike session on that weekday."""
             if not phase or sp not in ("run", "bike") or k not in ("quality", "long", "opener", "brick"):
                 return None
-            role = k if k in ("brick", "long") else "q2" if k == "opener" or any(h < wd for h in hard_days) else "q1"
+            role = role if role else k if k in ("brick", "long") else "q2" if k == "opener" else _role(wd, sp)
             p_week = ph.get("week_no", 0) if ph else 0
             return (_run_workout(role, phase, p_rel, ctx.get("paces"), p_long or 0, p_week) if sp == "run"
                     else _bike_workout(role, phase, p_rel, ctx.get("ftp"), p_long or 0, p_week))
@@ -1354,7 +1377,11 @@ def build() -> dict[str, Any]:
                 # the user's own choice → exactly what they picked, at their scale
                 o = overrides[iso]
                 k, sp, tt, inten = o["kind"], o["sport"], o["title"], o["intensity"]
-                detail = _scale_detail(_prescription(sp, k, tt, wctx), o.get("scale") or 1.0)
+                # picked one of this week's own workouts by name → its real content
+                own = next((w for r in ("q1", "q2") if k == "quality"
+                            and (w := _workout(i, k, sp, r)) and w["_title"] == tt), None)
+                base = {x: own[x] for x in ("dur", "dist", "text")} if own else _prescription(sp, k, tt, wctx)
+                detail = _scale_detail(base, o.get("scale") or 1.0)
             elif (past or d == today) and done:
                 r = day_sum[iso]
                 sp, k = r["primary_sport"], r["kind"]
@@ -1460,7 +1487,7 @@ def build() -> dict[str, Any]:
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal))
     return {"goal": goal, "today": today_s, "week": week, "next_week": next_week,
-            "fill": fill, "warnings": warnings,
+            "fill": fill, "warnings": warnings, "missed": _missed_hint(week, template, overrides),
             "has_event": not goal.get("is_default"),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "race_prep": race_prep(goal) if 0 <= (goal.get("days_left") or 99) <= 14 else None}
@@ -1537,6 +1564,26 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     if not goal.get("is_default") and rest_days >= 4:
         warns.append(f"{rest_days} Ruhetage in dieser Woche. So kurz vor einem Event ist das vermutlich zu wenig Training.")
     return warns
+
+
+def _missed_hint(week: list[dict[str, Any]], template: dict, overrides: dict[str, Any]) -> str | None:
+    """A hard or long session was skipped and nothing replaces it yet. Silent once the
+    week was reshuffled after that day, or when no day is left to catch up on."""
+    planned = lambda d: _cls((overrides.get(d["date"]) or {}).get("kind") or template[d["weekday"]][0])
+    missed = []
+    for cls in ("quality", "long"):
+        have = sum(1 for d in week if not d["skipped"] and not d["moved"]
+                   and (_cls(d["kind"]) == cls or (d["done"] and planned(d) == cls)))
+        lost = [d for d in week if d["skipped"] and _cls(d["kind"]) == cls]
+        gap = sum(1 for wd in range(7) if _cls(template[wd][0]) == cls) - have
+        missed += lost[:max(0, gap)]
+    if not missed or not any(not d["past"] and not d["is_today"] for d in week):
+        return None
+    if any(o.get("auto") and day > missed[-1]["date"] for day, o in overrides.items()
+           if week[0]["date"] <= day <= week[-1]["date"]):
+        return None
+    names = " und ".join(f"„{d['title'].replace('Rad – ', '')}“ ({d['day']})" for d in missed)
+    return f"Ausgefallen: {names}. Beim Neuverteilen sucht die App dafür einen anderen Tag, wenn noch einer passt."
 
 
 def _feasibility(goal: dict[str, Any], cfg: dict[str, Any]) -> list[str]:
