@@ -16,7 +16,7 @@ Doppelklick auf **`start.bat`** — oder manuell:
 .venv/Scripts/python.exe -m uvicorn app.main:app --port 8771
 ```
 
-Dann im Browser: <http://localhost:8771>
+Dann im Browser: <http://127.0.0.1:8771>
 
 ## Ablauf
 

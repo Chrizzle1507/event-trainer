@@ -57,7 +57,20 @@ function segInit(sel, key, fn) {
     $$(sel + " button").forEach(x => x.classList.toggle("active", x === b)); fn(b.dataset[key]);
   });
 }
-if (window.Chart) {
+// Chart.js and Leaflet are only fetched when a tab needs them (or in the background once
+// the first page stands), so "Heute" does not wait for them
+const libs = {};
+const loadLib = src => libs[src] ||= new Promise((ok, fail) => {
+  const css = src.endsWith(".css"), el = document.createElement(css ? "link" : "script");
+  if (css) { el.rel = "stylesheet"; el.href = src; } else el.src = src;
+  el.onload = ok; el.onerror = () => { delete libs[src]; fail(new Error("Eine Bibliothek konnte nicht geladen werden. Bist du online?")); };
+  css ? document.head.prepend(el) : document.head.append(el);   // css first, so style.css wins
+});
+let chartReady = null, mapReady = null;
+const needChart = () => chartReady ||= loadLib("https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js").then(chartDefaults).catch(e => { chartReady = null; throw e; });
+const needMap = () => mapReady ||= Promise.all([loadLib("https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"),
+  loadLib("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js").then(() => loadLib("https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"))]).catch(e => { mapReady = null; throw e; });
+function chartDefaults() {
   Chart.defaults.font.family = '"Archivo", system-ui, sans-serif';
   Chart.defaults.font.size = 12.5;
   Chart.defaults.color = "#565e6b";
@@ -99,14 +112,12 @@ async function refreshStatus() {
 
 // ---------- today ----------
 async function loadDashboard() {
-  const [sug, form, sum, acts] = await Promise.all([
-    api("/api/suggestion").catch(() => null),
-    api("/api/form").catch(() => null),
-    api(`/api/summary?sport=all&weeks=${dashWeeks}`),
-    api("/api/activities?sport=all&limit=500"),
+  // every part appears as soon as its own answer is there
+  await Promise.all([
+    api("/api/suggestion").catch(() => null).then(renderSuggest),
+    Promise.all([api(`/api/summary?sport=all&weeks=${dashWeeks}`), api("/api/form").catch(() => null)]).then(x => renderCards(...x)),
+    api("/api/activities?sport=all&limit=500").then(acts => { allActs = acts; renderActs(); }),
   ]);
-  renderSuggest(sug); renderCards(sum, form);
-  allActs = acts; renderActs();
 }
 $("#dashPeriod").onchange = e => { dashWeeks = +e.target.value; loadDashboard(); };
 
@@ -356,6 +367,7 @@ $$("#actTable th.sortable").forEach(th => th.onclick = () => {
 
 // ---------- analysis ----------
 async function loadAnalyse() {
+  try { await needChart(); } catch (e) { toast(e.message); return; }
   $$(".ana").forEach(x => x.classList.toggle("hidden", x.dataset.ana !== anaView));
   if (anaView === "form") {
     const [form, ins] = await Promise.all([api("/api/form"), api("/api/insights")]);
@@ -520,7 +532,7 @@ function renderBests(bests) {
 // ---------- karte ----------
 function ensureMap() {
   if (map) return;
-  map = L.map("map", { zoomControl: true }).setView([48.13, 11.55], 11);
+  map = L.map("map", { zoomControl: true, preferCanvas: true }).setView([48.13, 11.55], 11);
   // CARTO basemaps now require an API key (tiles render "API KEY REQUIRED") →
   // keyless OpenStreetMap tiles, desaturated via CSS (.leaflet-tile-pane) so the
   // colourful heatmap keeps its contrast
@@ -528,6 +540,7 @@ function ensureMap() {
     { maxZoom: 19, attribution: "© OpenStreetMap-Mitwirkende" }).addTo(map);
 }
 async function loadMap() {
+  try { await needMap(); } catch (e) { $("#mapMsg").textContent = e.message; return; }
   ensureMap(); setTimeout(() => map.invalidateSize(), 120);
   const weeks = +$("#mapHorizon").value;
   const data = await api(`/api/routes?sport=${mapSportF}&weeks=${weeks}`);
@@ -625,7 +638,7 @@ async function openDetail(id) {
     ${d.metrics.length ? `<h3>Alle Werte</h3>${cells(d.metrics.map(m => [m.label, `${de(m.value)}${m.unit ? " " + m.unit : ""}`]))}` : ""}`;
   $("#detailModal").classList.remove("hidden");
   $("#detailModal").scrollTop = 0; $("#detailModal .modal-card").scrollTop = 0;
-  if (hasSeries) drawSeriesCharts(d, series);
+  if (hasSeries) needChart().then(() => drawSeriesCharts(d, series)).catch(e => toast(e.message));
 }
 function drawSeriesCharts(d, s) {
   const mk = (cid, data, color, label, y = {}) => {
@@ -838,8 +851,8 @@ async function showPlan(id) {
     <details class="fold"><summary>Trainingswoche einstellen</summary>
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { event: true, weeks: p.weeks })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">Speichern und neu planen</button><span id="evCfgMsg" class="msg inline"></span></div></details>
-    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.png?v=33" alt="" /></div></div>${line}
-      <div class="terminus"><img src="/static/foto-ziel.jpg?v=33" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
+    <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img src="/static/loco.png?v=35" alt="" /></div></div>${line}
+      <div class="terminus"><img src="/static/foto-ziel.jpg?v=35" alt="" onerror="this.remove()" /><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>`;
   rideLine();
 }
 function toggleStop(btn) {
@@ -884,4 +897,8 @@ function renderFill(f) {
 }
 
 // ---------- init ----------
-(async function init() { await refreshStatus(); await loadDashboard(); scMount(); await initConfigEditors(); })();
+(async function init() {
+  await Promise.all([refreshStatus(), loadDashboard()]); scMount(); await initConfigEditors();
+  // fetch the rest while nothing else is going on, then the other tabs open at once
+  (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });
+})();

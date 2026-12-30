@@ -5,11 +5,13 @@ import datetime as dt
 import math
 import json
 from collections import defaultdict
+from functools import lru_cache
 from typing import Any
 
 from . import db
 
 
+@lru_cache(maxsize=8192)
 def _parse_dt(s: str | None) -> dt.date | None:
     if not s:
         return None

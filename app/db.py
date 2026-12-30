@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -14,6 +15,20 @@ def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+_watch: sqlite3.Connection | None = None
+_watch_lock = threading.Lock()
+
+
+def version() -> int:
+    """Changes as soon as anything in the database was written (by this app or from
+    outside). SQLite reports commits of OTHER connections, so this one never writes."""
+    global _watch
+    with _watch_lock:
+        if _watch is None:
+            _watch = sqlite3.connect(DB_PATH, check_same_thread=False)
+        return _watch.execute("PRAGMA data_version").fetchone()[0]
 
 
 def init_db() -> None:
@@ -140,18 +155,21 @@ def upsert_activities(rows: Iterable[dict[str, Any]]) -> int:
         return len(rows)
 
 
+_rows: tuple[int, list[dict[str, Any]]] | None = None   # (db version, all activities)
+
+
 def get_activities(sport: str | None = None, since: str | None = None) -> list[dict[str, Any]]:
-    q = "SELECT * FROM activities WHERE 1=1"
-    params: list[Any] = []
-    if sport and sport != "all":
-        q += " AND sport = ?"
-        params.append(sport)
-    if since:
-        q += " AND start_time >= ?"
-        params.append(since)
-    q += " ORDER BY start_time DESC"
-    with get_conn() as conn:
-        return [dict(r) for r in conn.execute(q, params).fetchall()]
+    # one plan calls this 15 times and the raw JSON makes every read expensive, so the
+    # table stays in memory until the database changes. Callers get their own dicts.
+    global _rows
+    v = version()
+    cached = _rows
+    if cached is None or cached[0] != v:
+        with get_conn() as conn:
+            cached = (v, [dict(r) for r in conn.execute("SELECT * FROM activities ORDER BY start_time DESC")])
+        _rows = cached
+    return [dict(a) for a in cached[1]
+            if (not sport or sport == "all" or a["sport"] == sport) and (not since or a["start_time"] >= since)]
 
 
 def activity_count() -> int:

@@ -1,12 +1,16 @@
 """FastAPI application: local web UI + JSON API for the Garmin event trainer."""
 from __future__ import annotations
 
+import datetime as dt
+import functools
 import json
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -16,6 +20,30 @@ BASE = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Garmin Event Trainer")
 
 db.init_db()
+
+_answers: dict[Any, tuple[Any, bytes]] = {}
+_locks: dict[Any, threading.Lock] = {}
+
+
+def cached(fn: Callable[..., Any]) -> Callable[..., Response]:
+    """Keep the finished answer until the database changes or a new day starts.
+    Nothing has to be invalidated by hand: every write changes db.version()."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kw: Any) -> Response:
+        key = (fn.__name__, args, tuple(sorted(kw.items())))
+        with _locks.setdefault(key, threading.Lock()):  # same question twice → compute once
+            stamp = (db.version(), dt.date.today())     # taken BEFORE computing
+            hit = _answers.get(key)
+            if hit is None or hit[0] != stamp:
+                out = fn(*args, **kw)
+                body = out.body if isinstance(out, Response) else json.dumps(
+                    jsonable_encoder(out), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                if len(_answers) > 200:
+                    _answers.clear()
+                hit = _answers[key] = (stamp, body)
+        return Response(hit[1], media_type="application/json")
+    return wrapper
+
 
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
@@ -113,26 +141,31 @@ def import_files(body: ImportIn) -> dict[str, Any]:
 # ---------- analytics ----------
 
 @app.get("/api/summary")
+@cached
 def summary(sport: str = "all", weeks: int = 12) -> dict[str, Any]:
     return analytics.summary(sport, weeks)
 
 
 @app.get("/api/weekly")
+@cached
 def weekly(sport: str = "all", weeks: int = 12, metric: str = "km") -> dict[str, Any]:
     return analytics.weekly_volume(sport, weeks, metric)
 
 
 @app.get("/api/acwr")
+@cached
 def acwr(sport: str = "all") -> dict[str, Any]:
     return analytics.acwr(sport)
 
 
 @app.get("/api/week-detail")
+@cached
 def week_detail(start: str) -> dict[str, Any]:
     return analytics.week_detail(start)
 
 
 @app.get("/api/activities")
+@cached
 def activities(sport: str = "all", limit: int = 50) -> list[dict[str, Any]]:
     out = []
     for a in db.get_activities(sport if sport != "all" else None)[:limit]:
@@ -193,6 +226,7 @@ def activity_legs(activity_id: int) -> dict[str, Any]:
 
 
 @app.get("/api/predictions")
+@cached
 def predictions(sport: str = "run") -> dict[str, Any]:
     out = analytics.predictions(sport)
     if sport == "run":
@@ -201,11 +235,13 @@ def predictions(sport: str = "run") -> dict[str, Any]:
 
 
 @app.get("/api/bests")
+@cached
 def bests(sport: str = "run") -> list[dict[str, Any]]:
     return analytics.personal_bests(sport)
 
 
 @app.get("/api/bike")
+@cached
 def bike() -> dict[str, Any]:
     return analytics.bike_analysis()
 
@@ -221,16 +257,19 @@ def set_ftp(body: FtpIn) -> dict[str, Any]:
 
 
 @app.get("/api/form")
+@cached
 def form() -> dict[str, Any]:
     return analytics.form_curve()
 
 
 @app.get("/api/zone/{zone}/activities")
+@cached
 def zone_activities(zone: int) -> list[dict[str, Any]]:
     return analytics.activities_in_zone(zone)
 
 
 @app.get("/api/insights")
+@cached
 def insights() -> dict[str, Any]:
     return {"efficiency": analytics.efficiency_trend(),
             "zones": analytics.zone_distribution(),
@@ -238,6 +277,7 @@ def insights() -> dict[str, Any]:
 
 
 @app.get("/api/suggestion")
+@cached
 def suggestion() -> dict[str, Any]:
     return suggestions.build()
 
@@ -340,6 +380,7 @@ class RouteSyncIn(BaseModel):
 
 
 @app.get("/api/routes")
+@cached
 def routes(sport: str = "all", weeks: int = 0) -> dict[str, Any]:
     import datetime as _dt
     since = None
@@ -452,6 +493,7 @@ def plan(event_id: int) -> JSONResponse:
 
 
 @app.get("/api/plan-overview/{event_id}")
+@cached
 def plan_overview(event_id: int) -> JSONResponse:
     return JSONResponse(suggestions.plan_overview(event_id))
 
@@ -462,3 +504,24 @@ def plan_thisweek(event_id: int) -> JSONResponse:
     if not ev:
         raise HTTPException(status_code=404, detail="Event nicht gefunden")
     return JSONResponse(suggestions.event_week_fill(event_id))
+
+
+def _warm_up() -> None:
+    """Compute what the first page needs while the browser is still opening."""
+    try:
+        suggestion()
+        form()
+        summary(sport="all", weeks=12)
+        activities(sport="all", limit=500)
+        for ev in db.get_events():
+            if ev["date"] >= dt.date.today().isoformat():
+                plan_overview(event_id=ev["id"])
+        insights()
+        predictions(sport="run")
+        bests(sport="run")
+        routes(sport="all", weeks=0)
+    except Exception:  # noqa: BLE001 (only a head start, the page asks again anyway)
+        pass
+
+
+threading.Thread(target=_warm_up, daemon=True).start()
