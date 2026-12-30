@@ -1,9 +1,9 @@
 // ---------- state ----------
 let activeTab = "dashboard";
 let allActs = [];
-let actFilter = "all", actSort = "date", actDir = -1, dashWeeks = 12, actAll = false;
+let actFilter = "all", actSort = "date", actDir = -1, dashWeeks = 13, actAll = false;
 let volSport = "all", mapSportF = "all", anaView = "overview", weekView = "this";
-const wcfg = { metric: "km", weeks: 12, stacked: true };
+const wcfg = { metric: "km", weeks: 13, stacked: true };
 let volumeChart, formChart, effChart;
 let detailCharts = [];
 let map = null, heatLayer = null;

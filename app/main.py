@@ -605,7 +605,7 @@ def _warm_up() -> None:
         suggestion()
         home()
         form()
-        summary(sport="all", weeks=12)
+        summary(sport="all", weeks=13)
         activities(sport="all", limit=500)
         for ev in db.get_events():
             if ev["date"] >= dt.date.today().isoformat():
