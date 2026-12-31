@@ -96,7 +96,7 @@ def restart() -> None:
 
 def note_ftp() -> None:
     """Remember when the FTP changed. More watts make the same session harder, see _replay."""
-    ftp = analytics.estimate_ftp()
+    ftp = analytics.estimate_ftp(rested=True)
     seen = db.get_setting("ftp_history") or []
     if ftp and (not seen or seen[-1][1] != ftp):
         db.set_setting("ftp_history", [x for x in seen if x[0] != dt.date.today().isoformat()] + [[dt.date.today().isoformat(), ftp]])

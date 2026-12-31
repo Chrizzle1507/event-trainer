@@ -113,14 +113,14 @@ class People(Case):
         self.assertEqual(ranks, sorted(ranks, reverse=True))
 
 
-class PulseOfMany(Case):
+class FormOfMany(Case):
     """Many different runners, and everything that moves the pulse without a change of the form."""
     WEEKS = 44
     KINDS = {"beginner": (7.6, 158, 65, 2.5, 5), "hobby": (9.6, 148, 58, 3.2, 4.5), "ambitious": (11.8, 140, 48, 5, 4),       # km/h, pulse, resting pulse, runs a week, noise
              "fast": (13.6, 134, 42, 7, 4), "older": (8.8, 122, 60, 3, 4.5), "seldom": (9.4, 150, 62, 1.6, 5.5)}
 
-    def steps(self, kind: str, story: str, n: int = 25) -> list[tuple[int, float]]:
-        """(number of steps, change of the paces at the end) for n runners of this kind."""
+    def forms(self, kind: str, story: str, n: int = 12) -> list[tuple[float, float]]:
+        """(change of the form since the race, biggest change within one week) for n runners of this kind."""
         rnd, race, out = Random(kind + story), Day.now - dt.timedelta(weeks=self.WEEKS), []
         for _ in range(n):
             v, hr, rest, often, noise = self.KINDS[kind]
@@ -139,9 +139,11 @@ class PulseOfMany(Case):
                              "climb": 0, "watch": 2 if late and story == "new watch" else 1})
                 weather[i] = {"temp_c": temp}
             trend._cache.clear()
-            with mock.patch.object(trend, "sessions", lambda: rows), mock.patch.object(db, "get_weather_map", lambda: weather), mock.patch.object(db, "get_series", lambda _: None):
-                found = trend.steps(race)
-            out.append((len(found), math.prod(1 + s["by"] for s in found) - 1))
+            with mock.patch.object(trend, "sessions", lambda: rows), mock.patch.object(db, "get_weather_map", lambda: weather), mock.patch.object(db, "get_series", lambda _: None), mock.patch.object(db, "get_vo2max", lambda _="run": []):
+                line = trend.curve()
+                form = trend.since(race)
+            weeks = [line[d][0] for d in line if d > race and d.weekday() == 6]
+            out.append((form - 1, max(abs(b - a) for a, b in zip(weeks, weeks[1:]))))
         trend._cache.clear()
         return out
 
@@ -149,15 +151,14 @@ class PulseOfMany(Case):
         for kind in self.KINDS:
             for story in ("same", "summer", "new watch", "bad sensor", "fitter", "weaker"):
                 with self.subTest(kind=kind, story=story):
-                    got = self.steps(kind, story)
-                    mean, often = statistics.mean(x for _, x in got), statistics.mean(n for n, _ in got)
+                    got = self.forms(kind, story)
+                    mean = statistics.mean(x for x, _ in got)
                     if story in ("fitter", "weaker"):
-                        right = sum((x > .03) == (story == "fitter") and abs(x) > .03 for _, x in got)
-                        self.assertGreaterEqual(right, len(got) * .9)
-                        self.assertLess(max(abs(x) for _, x in got), .16)
+                        self.assertGreater(mean if story == "fitter" else -mean, .05)
+                        self.assertGreaterEqual(sum((x > .02) == (story == "fitter") and abs(x) > .02 for x, _ in got), len(got) * .85)
                     else:
-                        self.assertLess(abs(mean), .02)
-                        self.assertLess(often, 2)
+                        self.assertLess(abs(mean), .025)
+                    self.assertLess(statistics.median(w for _, w in got), .035)         # nothing jumps from week to week
 
     def follow(self, kind: str, gain: float, no: int, weeks: int = 52) -> float:
         """Somebody without a race who keeps to the easy pace of the app. How much faster is it in the end?"""
@@ -165,7 +166,8 @@ class PulseOfMany(Case):
         v, hr, rest, often, noise = self.KINDS[kind]
         want, goal, start = v, {"sport": "run", "target_km": 10.0, "config": {}}, Day.now
         with (mock.patch.object(athlete, "sessions", lambda: rows), mock.patch.object(trend, "sessions", lambda: rows), mock.patch.object(db, "get_weather_map", dict),
-              mock.patch.object(db, "get_series", lambda _: None), mock.patch.object(analytics, "best_efforts", lambda _=None: []), mock.patch.object(analytics, "_latest_vo2", lambda: None)):
+              mock.patch.object(db, "get_series", lambda _: None), mock.patch.object(analytics, "best_efforts", lambda _=None: []), mock.patch.object(analytics, "_latest_vo2", lambda: None),
+              mock.patch.object(db, "get_vo2max", lambda _="run": [])):
             for w in range(-20, weeks + 1):
                 self.day(start + dt.timedelta(weeks=w))
                 trend._cache.clear()
@@ -186,9 +188,9 @@ class PulseOfMany(Case):
         for kind in ("beginner", "hobby", "ambitious", "seldom"):
             with self.subTest(kind=kind):
                 up, same, down = (statistics.mean(self.follow(kind, gain, no) for no in range(4)) for gain in (.1, 0, -.1))
-                self.assertGreater(up, .03)
-                self.assertLess(abs(same), .025)
-                self.assertLess(down, -.015)
+                self.assertGreater(up, .05)
+                self.assertLess(abs(same), .03)
+                self.assertLess(down, -.04)
 
 
 if __name__ == "__main__":

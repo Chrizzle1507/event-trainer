@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import re
 from typing import Any
 
@@ -330,20 +331,38 @@ def _run_paces(goal: dict[str, Any] | None = None) -> dict[str, Any] | None:
     return coach.old_paces({"sport": "run", "target_km": 10.0, "config": {}})
 
 
-def pulse_step() -> dict[str, Any] | None:
-    """The last change of the running paces that came from the pulse, with the paces before and after."""
+def _pace_goal() -> dict[str, Any]:
     goal = _goal()
-    goal = {"sport": "run", "target_km": 10.0, "config": {}} if goal.get("is_default") else _adopt(goal)
-    fit = coach._me(goal).fitness()
-    taken = trend.steps(fit["proof"])
-    if not taken:
+    return {"sport": "run", "target_km": 10.0, "config": {}} if goal.get("is_default") else _adopt(goal)
+
+
+def form(full: bool = False) -> dict[str, Any] | None:
+    """The running paces of this week, four weeks ago, and why they changed. full = also the course of the last year."""
+    if not any(x["sport"] == "run" for x in coach.sessions()):
         return None
-    last, day = taken[-1], taken[-1]["day"].isoformat()
-    now, before = coach.old_paces(goal, taken), coach.old_paces(goal, trend.without_last(taken))
-    if last["by"] and (now["E"], now["T"]) == (before["E"], before["T"]):               # smaller than what an old race loses anyway
+    goal = _pace_goal()
+    me, why, hold = coach._me(goal), trend.reasons(), db.get_setting("pace_hold")
+    fit = me.fitness()
+    if fit["source"] == "guess":
         return None
-    return {"day": day, "since": fit["proof"] and fit["proof"].isoformat(), "faster": last["by"] > 0, "undone": not last["by"], "runs": last["runs"], "easy": [before["E"], now["E"]], "tempo": [before["T"], now["T"]],
-            "new": bool(last["by"]) and (db.get_setting("pulse_seen") or "") < day and (dt.date.today() - last["day"]).days < trend.BLOCK}
+    then = 1 / (1 + why["change"] / 100) - 1 if why["available"] else 0.0
+    now, used, before = (coach.paces(me, goal, fit=fit, **kw) for kw in ({"live": True}, {}, {"live": True, "gain": then}))
+    show = lambda p: {"easy": analytics._fmt_pace(sum(p["easy"]) / 2), "tempo": analytics._fmt_pace(p["T"])}
+    out = {**why, "now": show(now), "used": show(used), "before": show(before), "faster_s": round(before["T"]) - round(now["T"]), "held": hold and hold["day"],
+           "proof": fit["proof"].isoformat() if fit["proof"] else None}
+    if full:
+        line, end = trend.curve(), trend.today()
+        days = [d for d in (end - dt.timedelta(weeks=k) for k in range(52, -1, -1)) if d in line]
+        out["labels"] = [d.isoformat() for d in days]
+        out["values"] = [round(coach.pace_at(now["vdot"] * math.exp(line[d][0] - line[end][0]), .87)) for d in days]
+    return out
+
+
+def hold_paces(on: bool) -> None:
+    """Keep the paces of today until they are let go again."""
+    goal = _pace_goal()
+    me = coach._me(goal)
+    db.set_setting("pace_hold", {"vdot": me.fitness()["vdot"], "easy": trend.easy_now(me.easy_pace()), "day": dt.date.today().isoformat()} if on else None)
 
 
 SESSION_DEF = {
@@ -1212,7 +1231,7 @@ def build() -> dict[str, Any]:
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
                 _missed_hint(week, template, overrides),
                 _big_strength_hint(week, _started(goal)) if n_strength and not special else None))) or None,
-            "has_event": not goal.get("is_default"), "pulse": pulse_step() if any(x["sport"] == "run" for x in coach.sessions()) else None,
+            "has_event": not goal.get("is_default"), "form": form(),
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "after": recovery.week_info(monday), "next_after": recovery.week_info(monday + dt.timedelta(days=7)),
             "race_prep": race_prep(goal) if is_event and goal["days_left"] <= 14 else None}

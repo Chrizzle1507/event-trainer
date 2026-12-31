@@ -64,7 +64,7 @@ def sessions() -> list[dict[str, Any]]:
             raw = json.loads(a["raw"]) if a.get("raw") else {}
             out.append({"id": a["id"], "day": day, "sport": a["sport"], "min": minutes, "km": (a.get("distance_m") or 0) / 1000,
                         "hard": _hard(a, raw), "watts": raw.get("normPower") or raw.get("avgPower") or 0, "best20": raw.get("maxAvgPower_1200") or 0,
-                        "climb": a.get("elevation_m") or 0, "watch": raw.get("deviceId") or None,
+                        "climb": a.get("elevation_m") or 0, "watch": raw.get("deviceId") or None, "te": raw.get("aerobicTrainingEffect") or 0,
                         "hr": a.get("avg_hr") or 0, "top": a.get("max_hr") or 0})
         _cache.update(key=key, rows=out, any=bool(out))
     return _cache["rows"]
@@ -89,7 +89,14 @@ def _median(xs: list[float]) -> float | None:
     return xs[len(xs) // 2] if xs else None
 
 
-def power() -> tuple[int | None, bool]:
+def power(rested: bool = False) -> tuple[int | None, bool]:
+    """What is there today: the measured FTP minus what weeks without cycling cost. rested=True leaves that out."""
+    from .trend import lost
+    ftp, sure = _measured_power()
+    return (round(ftp * (1 - lost("bike"))) if ftp and not rested else ftp), sure
+
+
+def _measured_power() -> tuple[int | None, bool]:
     """(FTP, is it reliable?). Your own value or Garmin's first. A best 20 minutes counts, a normal ride does not:
     from easy rides the FTP can only be guessed, they are ridden at about 75 % of it."""
     for key in ("ftp_override", "garmin_ftp"):
@@ -215,6 +222,7 @@ class Athlete:
     def fitness(self, answers: bool = True) -> dict[str, Any]:
         """{"vdot", "source": race | runs | guess}. A race or a really hard run proves something. The fastest 5 km
         of someone who only jogs do not, there the usual easy pace says more."""
+        from .trend import easy_now, lost, since
         efforts, told, today = [], (self.profile.get("race") or {}) if answers else {}, dt.date.today()
         if told.get("km") and told.get("s"):
             value = analytics.vdot_for_time(told["s"], told["km"])
@@ -223,14 +231,14 @@ class Athlete:
             efforts.append((value, self.start, value))
         hard = {s["id"] for s in sessions() if s["sport"] == "run" and s["hard"]}
         soft = []
-        for days in (60, 150, 365, 540):                        # an old race still counts, but a little less every month
+        for days in (60, 150, 365, 540):                        # an old race still counts, with what became of the form since then
             for e in analytics.best_efforts(days):
                 if 4.9 <= e["distance"] <= 21.2:
                     day = dt.date.fromisoformat(e["date"][:10])
                     raw = analytics.vdot_for_time(e["time"], e["distance"])
-                    (efforts if e["activity_id"] in hard else soft).append((raw * (1 - .006 * max(0.0, (today - day).days / 30.4 - 1)), day, raw))
+                    (efforts if e["activity_id"] in hard else soft).append((raw * since(day), day, raw))
         soft = [max(soft)[0]] if soft else []
-        easy = self.easy_pace()
+        easy = easy_now(self.easy_pace())
         most = self.ceiling()
         by_easy = min(_vdot_from_easy(easy), most) if easy else 0
         watch = analytics._latest_vo2()
@@ -239,6 +247,9 @@ class Athlete:
         proof = raw = None
         if efforts:
             (best, proof, raw), source = max(efforts), "race"
+            others = sorted({day: value for value, day, _ in sorted(efforts)}.values())
+            if len(others) >= 3:                                # one single run far above all others does not decide alone
+                best = min(best, others[-2] * 1.06)
             if by_easy > best * 1.12:                           # nobody jogs that fast, so it was no race
                 best, source, raw = by_easy, "runs", None
         elif by_easy or soft:
@@ -246,8 +257,10 @@ class Athlete:
         else:
             told_load = float((self.known.get("run") or {}).get("load") or 0)       # who runs more is usually faster, too
             best, source = 30 + min(13.0, told_load / 28), "guess"
+        loss = lost("run")                                      # days without running are already in the curve
+        if loss or any(s["sport"] == "run" for s in sessions()):
+            return {"vdot": max(18.0, best), "source": source, "loss": loss, "before": best / (1 - loss), "proof": raw and proof, "raw": raw}
         off, back = self.off("run", self.now)
-        loss = 0.0
         if off >= 3 and not (proof and proof >= self.now - back * WEEK):                                          # about 1 % per week off, and back in half the time
             loss = min(.12, .012 * off) * max(0.0, 1 - back / max(2, off * .6))
         return {"vdot": max(18.0, best * (1 - loss)), "source": source, "loss": loss, "before": best, "proof": raw and proof, "raw": raw}

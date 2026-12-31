@@ -155,7 +155,7 @@ COGGAN_ZONES = [
 
 
 def bike_analysis(weeks: int = 16) -> dict[str, Any]:
-    ftp = estimate_ftp()
+    ftp = estimate_ftp(rested=True)
     zones = []
     if ftp:
         for name, lo, hi in COGGAN_ZONES:
@@ -591,10 +591,10 @@ def _project(efforts: list[dict[str, Any]], assume_endurance: bool = False) -> d
     return {"basis": basis, "predictions": preds}
 
 
-def estimate_ftp() -> int | None:
+def estimate_ftp(rested: bool = False) -> int | None:
     """FTP: your own value, else Garmin's, else an estimate from the rides (athlete.power)."""
     from .athlete import power
-    return power()[0]
+    return power(rested)[0]
 
 
 def vo2_points() -> list[tuple[str, float]]:

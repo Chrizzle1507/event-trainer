@@ -18,8 +18,6 @@ hms = analytics._hms
 NAME = {5.0: tr("5 km"), 10.0: tr("10 km"), 21.0975: tr("a half marathon"), 42.195: tr("a marathon")}
 TRI_NAME = {5.0: tr("a sprint triathlon"), 10.0: tr("an Olympic triathlon"), 21.1: tr("a middle distance"), 42.2: tr("a long distance")}
 SPORT = {"run": tr("running"), "bike": tr("cycling"), "swim": tr("swimming")}
-# (vdot below, gain per good week, most in one plan): beginners get faster much quicker than somebody close to their limit
-GAIN = [(32, .009, .15), (40, .006, .10), (48, .0042, .075), (56, .003, .05), (99, .0018, .03)]
 CHANGE = {5.0: 5, 10.0: 7, 21.1: 9, 42.2: 13}                     # minutes for both transitions
 
 
@@ -91,7 +89,7 @@ def run_forecast(plan: dict[str, Any]) -> dict[str, Any]:
     v, before = p["vdot"], me.fitness()["before"]
     back = min(before, v * (1 + .012 * good))                    # what a break has cost comes back quickly
     left = max(0, good - (back / v - 1) / .012)
-    rate, most = next(g[1:] for g in GAIN if v < g[0])
+    rate, most = next(g[1:] for g in coach.GAIN if v < g[0])
     base = max(30.0, me.usual("run", s.start))
     more = min(1.0, .45 + max(0.0, load / base - 1) * .9)        # more training than before brings more than the same again
     if s.n["run"] < 3 and s.sport == "run":

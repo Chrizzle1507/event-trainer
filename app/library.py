@@ -134,6 +134,11 @@ class Runner:
         blocks = [{"r": "warm", "t": warm, "p": (e[0], e[1] + 30)}, *work, {"r": "cool", "t": cool, "p": (e[0], e[1] + 40)}]
         return _done(kind, "run", title, intensity, tr("{warm} min easy · {core} · {cool} min easy.", warm=warm, core=core, cool=cool), blocks, self.e)
 
+    def trial(self) -> Session:
+        p = self.p["P5"]
+        return self._around(tr("5 km test run"), tr("5 km as fast as you can keep up evenly, on a flat route. Begin with about {p}/km and use the last kilometre to give everything. "
+                                                   "It shows how fit you are today, and your paces follow", p=pace(p)), [{"r": "work", "m": 5000, "p": near(p)}])
+
     def brisk(self, work: float) -> Session:
         """First faster minutes for beginners, by feel."""
         n = max(4, min(10, round(work)))

@@ -334,7 +334,7 @@ def bests(sport: str = "run") -> list[dict[str, Any]]:
 @app.get("/api/bike")
 @cached
 def bike() -> dict[str, Any]:
-    return {**analytics.bike_analysis(), "blocks": trend.bike_blocks(analytics.estimate_ftp())}
+    return {**analytics.bike_analysis(), "blocks": trend.bike_blocks(analytics.estimate_ftp(rested=True))}
 
 
 class FtpIn(BaseModel):
@@ -345,7 +345,7 @@ class FtpIn(BaseModel):
 def set_ftp(body: FtpIn) -> dict[str, Any]:
     db.set_setting("ftp_override", body.value)
     focus.note_ftp()
-    return {"ftp": analytics.estimate_ftp()}
+    return {"ftp": analytics.estimate_ftp(rested=True)}
 
 
 @app.get("/api/form")
@@ -384,20 +384,17 @@ def analysis_overview() -> dict[str, Any]:
 def run_analysis() -> dict[str, Any]:
     pace = training_insights.pace_at_pulse()
     return {"vo2": training_insights.vo2_trend(), "road": training_insights.road(_race_plan()),
-            "pace": pace, "step": suggestions.pulse_step(), "compare": training_insights.run_compare(pulse=pace.get("pulse")),
+            "pace": pace, "form": suggestions.form(full=True), "compare": training_insights.run_compare(pulse=pace.get("pulse")),
             "long": training_insights.long_runs(), "heat": analytics.heat_impact()}
 
 
-class PulseIn(BaseModel):
-    day: dt.date
-    undo: bool | None = None   # true takes the step back, false uses it again, nothing only hides the hint
+class HoldIn(BaseModel):
+    on: bool
 
 
-@app.post("/api/pulse-step")
-def pulse_step(body: PulseIn) -> dict[str, Any]:
-    if body.undo is not None:
-        trend.undo(body.day.isoformat(), body.undo)
-    db.set_setting("pulse_seen", body.day.isoformat())
+@app.post("/api/pace-hold")
+def pace_hold(body: HoldIn) -> dict[str, Any]:
+    suggestions.hold_paces(body.on)
     return {"ok": True}
 
 

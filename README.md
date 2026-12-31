@@ -20,10 +20,12 @@ The interface speaks English and German (switch it in the settings).
   of jogging or any marathon in four weeks from zero, are refused with a time, distance or date that works
 - **What you really did counts**: every week is calculated from the weeks before it. Missed sessions are not caught
   up, and after a break or an injury training starts again short and easy
-- **Learns from your pulse**: a lower pulse at the same pace means you are fitter. Every four weeks the app compares
-  your easy runs with the time of your last strong race, or with your earlier runs if there was none. When two checks
-  in a row agree, your running paces move by a small step, 3 % at most. Heat is taken out, and a new watch starts the
-  comparison again. You see why, and one click takes it back. Your goal and your training days stay as they are
+- **Paces that follow your form**, in both directions: the VO₂max of your watch, your pulse at the same pace, your
+  training with its training effect and days without training go into one curve. The plan gets new paces every Monday.
+  Up to five days off change nothing, after that they drop and come back when you train again. It works without a
+  race, too. You see why a pace changed and can keep your paces as they are
+- **Planned towards the race**: tempo runs and intervals of the coming weeks get faster step by step, as much as your
+  goal needs and as is realistic. A 5 km test run now and then shows where you stand
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
@@ -204,7 +206,7 @@ app/
   athlete.py       what your recorded sessions say about you: volume, breaks, fitness, watts
   coach.py         the season: how much each week, which sessions, on which day
   library.py       all sessions with their steps, used for the texts and for the watch
-  trend.py         what the pulse says about the form, small steps for the running paces
+  trend.py         your form day by day, the paces of the plan come from it
   outlook.py       is the goal realistic, notes on weak points, recommended week, race day
   focus.py         training without an event
   recovery.py      the days after a race

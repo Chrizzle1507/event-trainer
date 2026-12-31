@@ -408,75 +408,135 @@ class Person(Case):
         self.assertFalse([x for x in after["sessions_list"] if x["kind"] == "quality"])
 
 
-class Pulse(Case):
-    """The pulse of easy runs moves the running paces: slowly, with a reason, and never the goal."""
+class Form(Case):
+    """The paces follow the form in both directions: pulse, VO2max of the watch, training and breaks."""
 
-    def runner(self, now: int, odd: tuple[int, int] | None = None, weeks: int = 30) -> dict:
-        """A race 30 weeks ago, then the same easy runs. The pulse is 140 at first and `now` in the last 16 weeks. `odd`: (week, pulse)."""
+    def runner(self, now: int, weeks: int = 30, race: bool = True) -> dict:
+        """A race 30 weeks ago, then the same easy runs. The pulse is 140 at first and `now` in the last 16 weeks."""
         start = Day.now - dt.timedelta(weeks=weeks)
-        race = self._row(start, "run", 10, 42)
-        race.update(avg_hr=172, training_load=300, raw=json.dumps({"trainingEffectLabel": "LACTATE_THRESHOLD", "aerobicTrainingEffect": 4.6}))
-        rows = [race]
+        first = self._row(start, "run", 10, 42)
+        first.update(avg_hr=172, training_load=300, raw=json.dumps({"trainingEffectLabel": "LACTATE_THRESHOLD", "aerobicTrainingEffect": 4.6}))
+        rows = [first] if race else []
         for w in range(-8, weeks):
-            for d in (2, 4, 6):
+            for d in (1, 3, 5):
                 r = self._row(start + dt.timedelta(weeks=w, days=d), "run", 9, 9 * 5.6)
-                r["avg_hr"] = (odd[1] if odd and w == odd[0] else 140 if w < weeks - 16 else now) + (d - 4)
+                r["avg_hr"] = (140 if w < weeks - 16 else now) + (d - 3)
                 rows.append(r)
         db.upsert_activities(rows)
-        t = list(range(0, 2521, 30))
-        db.set_series(race["id"], {"time_s": t, "distance_km": [x / 252 for x in t], "hr": [172] * len(t)})
+        if race:
+            t = list(range(0, 2521, 30))
+            db.set_series(first["id"], {"time_s": t, "distance_km": [x / 252 for x in t], "hr": [172] * len(t)})
         return self.event(21.0975, 14, goal=5700)
 
     def paces(self, ev: dict, **kw) -> dict:
         return coach.paces(coach._me(ev), ev, **kw)
 
-    def test_slower_and_back(self) -> None:
-        ev = self.runner(152)
-        self.assertEqual(coach._me(ev).fitness()["source"], "race")
-        old, new = self.paces(ev, taken=[]), self.paces(ev)
-        self.assertGreater(new["T"], old["T"])
-        self.assertGreater(new["easy"][0], old["easy"][0])
-        self.assertEqual(new["RP"], old["RP"])
-        step = suggestions.build()["pulse"]
-        self.assertFalse(step["faster"])
-        self.assertGreaterEqual(step["runs"], 5)
-        found = trend.steps(coach._me(ev).fitness()["proof"])
-        self.assertTrue(all(abs(s["by"]) <= trend.STEP + 1e-9 for s in found))
-        self.assertTrue(all((b["day"] - a["day"]).days >= trend.BLOCK for a, b in zip(found, found[1:])))
-        for s in found:
-            trend.undo(s["day"].isoformat())
-        self.assertAlmostEqual(self.paces(ev)["T"], old["T"])
-        self.assertTrue(suggestions.build()["pulse"]["undone"])
-        for s in found:
-            trend.undo(s["day"].isoformat(), False)
-        self.assertAlmostEqual(self.paces(ev)["T"], new["T"])
-
-    def test_faster(self) -> None:
-        ev = self.runner(130)
-        self.assertLess(self.paces(ev)["T"], self.paces(ev, taken=[])["T"])
-        self.assertTrue(suggestions.build()["pulse"]["faster"])
-
-    def test_without_a_race(self) -> None:
-        ev = self.runner(130)
-        with db.get_conn() as con:
-            con.execute("DELETE FROM activities WHERE avg_hr = 172")
-        self.assertIsNone(coach._me(ev).fitness()["proof"])
-        plain, step = self.paces(ev, taken=[]), suggestions.build()["pulse"]
-        self.assertLess(self.paces(ev)["easy"][0], plain["easy"][0])
-        self.assertLess(self.paces(ev)["T"], plain["T"])
-        self.assertTrue(step["faster"] and step["since"] is None)
-        trend.undo(step["day"])
-        after = suggestions.build()["pulse"]
-        self.assertTrue(after["undone"])
-        self.assertEqual(after["easy"][1], step["easy"][0])     # exactly as before the step
-
-    def test_nothing_to_learn(self) -> None:
-        for now, odd in ((140, None), (140, (20, 165)), (140, (29, 165)), (141, None)):
-            with self.subTest(now=now, odd=odd):
+    def test_pulse_in_both_directions(self) -> None:
+        for race in (True, False):
+            tempo = {}
+            for pulse in (130, 140, 152):
                 self.setUp()
-                ev = self.runner(now, odd)
-                self.assertEqual(trend.steps(coach._me(ev).fitness()["proof"]), [])
-                self.assertIsNone(suggestions.build()["pulse"])
+                ev = self.runner(pulse, race=race)
+                self.assertEqual(coach._me(ev).fitness()["source"], "race" if race else "runs")
+                tempo[pulse] = self.paces(ev)["T"]
+                f = suggestions.build()["form"]
+                self.assertTrue(f["available"])
+            with self.subTest(race=race):
+                self.assertLess(tempo[130], tempo[140] * .97)
+                self.assertGreater(tempo[152], tempo[140] * 1.03)
+
+    def test_one_odd_run_changes_little(self) -> None:
+        ev = self.runner(140)
+        before = self.paces(ev)["T"]
+        odd = self._row(Day.now - dt.timedelta(days=1), "run", 9, 9 * 5.6)
+        db.upsert_activities([{**odd, "avg_hr": 160}])
+        self.assertLess(abs(self.paces(ev)["T"] / before - 1), .015)
+
+    def test_same_paces_from_monday_to_sunday(self) -> None:
+        ev = self.runner(140)
+        monday, seen = self.paces(ev)["T"], set()
+        for d in range(6):
+            self.day(real_date(2027, 3, 1) + dt.timedelta(days=d))
+            db.upsert_activities([{**self._row(Day.now, "run", 9, 9 * 5.6), "avg_hr": 128}])
+            seen.add(round(self.paces(ev)["T"], 6))
+        self.assertEqual(seen, {round(monday, 6)})
+        self.day(real_date(2027, 3, 8))
+        self.assertLess(self.paces(ev)["T"], monday)
+
+    def test_watch_alone(self) -> None:
+        """Without a pulse the VO2max of the watch is enough."""
+        tempo = []
+        for change in (-.1, 0, .1):
+            self.setUp()
+            ev = self.runner(140)
+            with db.get_conn() as con:
+                con.execute("UPDATE activities SET avg_hr = NULL")
+                con.execute("DELETE FROM vo2max")
+            db.set_vo2max([((Day.now - dt.timedelta(weeks=w)).isoformat(), "run", 50 * (1 + change * (1 - w / 30))) for w in range(31)])
+            tempo.append(self.paces(ev)["T"])
+        with db.get_conn() as con:
+            con.execute("DELETE FROM vo2max")
+        self.assertGreater(tempo[0], tempo[1] * 1.04)
+        self.assertLess(tempo[2], tempo[1] * .96)
+
+    def test_days_off(self) -> None:
+        """Nothing for five days, about 3 % after two weeks, 7 % after four, half with cycling. Then it comes back."""
+        ev = self.runner(140)
+        last = max(s["day"] for s in athlete.sessions())
+        for days, low, high in ((3, 0, 0), (5, 0, 0), (7, .003, .01), (14, .02, .035), (28, .055, .08), (90, .2, .2)):
+            self.day(last + dt.timedelta(days=days))
+            with self.subTest(days=days):
+                self.assertGreaterEqual(trend.lost("run"), low)
+                self.assertLessEqual(trend.lost("run"), high)
+        self.day(last)
+        full = self.paces(ev)["T"]
+        self.day(last + dt.timedelta(days=14))
+        slow = self.paces(ev)["T"]
+        self.assertGreater(slow, full * 1.015)
+        self.assertTrue(suggestions.build()["form"]["off"])
+        self.activity(*[(last + dt.timedelta(days=k), "bike", 30, 60) for k in range(2, 14, 3)])
+        self.assertAlmostEqual(trend.lost("run"), .0135, delta=.002)
+        self.activity(*[(last + dt.timedelta(days=k), "run", 9, 9 * 5.6) for k in range(15, 36, 2)])
+        self.day(last + dt.timedelta(days=36))
+        self.assertEqual(trend.lost("run"), 0)
+        self.assertLess(self.paces(ev)["T"], slow)
+
+    def test_watts_after_a_break(self) -> None:
+        db.set_setting("garmin_ftp", 200)
+        self.activity(*[(Day.now - dt.timedelta(days=k), "bike", 30, 60) for k in range(30, 90, 3)])
+        self.assertLess(athlete.power()[0], 190)
+        self.assertEqual(athlete.power(rested=True)[0], 200)
+
+    def test_hold(self) -> None:
+        ev = self.runner(130)
+        suggestions.hold_paces(True)
+        held = self.paces(ev)["T"]
+        self.day(real_date(2027, 4, 5))
+        self.assertAlmostEqual(self.paces(ev)["T"], held)
+        self.assertGreater(self.paces(ev, live=True)["T"], held)     # five weeks without a run
+        self.assertTrue(suggestions.build()["form"]["held"])
+        suggestions.hold_paces(False)
+        self.assertGreater(self.paces(ev)["T"], held)
+
+    def test_plan_gets_faster_towards_the_race(self) -> None:
+        ev = self.runner(140)
+        s = coach.season(ev)["season"]
+        gains = [s.gain(i) for i in range(s.total)]
+        self.assertEqual(gains[0], 0)
+        self.assertEqual(gains, sorted(gains))
+        self.assertGreater(gains[-1], .005)
+        self.assertLess(gains[-1], .06)
+        weeks = coach.season(ev)["weeks"]
+        self.assertLessEqual(self.paces(ev, gain=gains[-1])["T"], self.paces(ev)["T"])
+        self.assertTrue(weeks)
+
+    def test_a_test_run_now_and_then(self) -> None:
+        self.train(16)
+        weeks = suggestions.plan_overview(self.event(42.195, 18, goal=3.5 * 3600)["id"])["weeks"]
+        found = [k for k, w in enumerate(weeks) for x in w["sessions_list"] if x["title"] == "5 km test run"]
+        self.assertTrue(1 <= len(found) <= 3, found)
+        self.assertLess(found[-1], len(weeks) - 3)
+        self.assertTrue(all(b - a >= 6 for a, b in zip(found, found[1:])))
 
     def test_bike_blocks(self) -> None:
         self.activity((Day.now - dt.timedelta(days=2), "bike", 30, 60))

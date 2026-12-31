@@ -286,23 +286,41 @@ function renderToday(s) {
     </div>
     ${g && !g.is_default && g.days_left ? `<div class="countdown"><b>${g.days_left}</b><span>${T`days until ${esc(g.name)}`}</span></div>` : ""}`;
 }
-// what the pulse of the last weeks changed in the running paces
-function pulseText(p) {
-  return `<p><b>${p.faster ? T`Your running paces are now a little faster` : T`Your running paces are now a little slower`}</b></p>
-    <p>${p.faster ? p.since ? T`In the last two months your pulse at the same pace was lower than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was lower than before. This comes from ${p.runs} easy runs.` : p.since ? T`In the last two months your pulse at the same pace was higher than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was higher than before. This comes from ${p.runs} easy runs.`}
-    ${T`Easy runs: ${p.easy[1]} instead of ${p.easy[0]} /km. Tempo runs: ${p.tempo[1]} instead of ${p.tempo[0]} /km.`}</p>`;
+// the running paces of this week and what moved them
+const paceDiff = f => Math.abs(f.faster_s) < 1 ? T`about as fast as four weeks ago` : f.faster_s > 0 ? T`${f.faster_s} s faster than four weeks ago` : T`${-f.faster_s} s slower than four weeks ago`;
+const paceLine = f => !f ? "" : `<p class="muted week-sub pace-line">${T`Your paces: easy ${f.used.easy}, tempo ${f.used.tempo} /km`}${f.held ? T`, kept since ${fmtDateShort(f.held)}` : f.available ? `, ${paceDiff(f)}` : ""}. <button class="act-name" onclick="showAna('run')">${T`Why?`}</button></p>`;
+let tempoChart = null;
+function renderForm(f) {
+  $("#formBox").parentElement.classList.toggle("hidden", !f);
+  tempoChart?.destroy(); tempoChart = null;
+  if (!f) return;
+  const sum = f.off ? T`Your form drops at the moment, because you have not run for a while. It comes back about as fast as it went.`
+    : Math.abs(f.change) < .7 ? T`Your form is about the same as four weeks ago.` : f.change > 0 ? T`You have become ${num(f.change.toFixed(1))} % fitter in four weeks.` : T`Your form is ${num((-f.change).toFixed(1))} % lower than four weeks ago.`;
+  const facts = !f.available ? [] : [
+    f.vo2[0] && f.vo2[1] ? [T`VO₂max from Garmin`, `${num(f.vo2[0].toFixed(1))} → <b>${num(f.vo2[1].toFixed(1))}</b>`] : null,
+    f.beats === null ? null : [T`Pulse at the same pace`, `<b>${f.beats ? T`${Math.abs(f.beats)} beats ${f.beats < 0 ? T`lower` : T`higher`}` : T`unchanged`}</b>`],
+    f.good[0] || f.good[1] ? [T`Sessions with a training effect of 3 or more`, `<b>${f.good[1]}</b> ${T`(usually ${num(f.good[0].toFixed(1))})`}`] : null].filter(Boolean);
+  $("#formBox").innerHTML = `${f.available ? `<p>${sum}</p>` : `<p>${T`Your form shows after a few weeks of recorded runs.`}</p>`}
+    <table><thead><tr><th></th><th class="num">${T`Four weeks ago`}</th><th class="num">${T`Now`}</th></tr></thead><tbody>
+      <tr><td>${T`Easy run`}</td><td class="num">${f.before.easy}</td><td class="num"><b>${f.now.easy}</b> /km</td></tr><tr><td>${T`Tempo run`}</td><td class="num">${f.before.tempo}</td><td class="num"><b>${f.now.tempo}</b> /km</td></tr></tbody></table>
+    ${facts.length ? `<h4>${T`What your data show, last four weeks`}</h4><table><tbody>${facts.map(([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${f.held ? `<p class="pace-held">${T`Your plan keeps the paces of ${fmtDate(f.held)}: easy ${f.used.easy}, tempo ${f.used.tempo} /km.`}</p>` : ""}
+    <button class="ghost sm" onclick="holdPaces(${!f.held})">${f.held ? T`Let the paces follow my form again` : T`Keep my paces as they are`}</button>
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Every run counts a little: the VO₂max from Garmin, your pulse at the same pace and your training with its training effect. Heat is taken out. Up to five days without training change nothing, after that you lose about 1 % in three to four days, half of it if you ride or swim instead. Hard runs show how fast you were on that day, this curve shows what became of it.`}</p><p>${T`Your plan gets new paces every Monday. Tempo runs and intervals of the weeks ahead already become faster step by step, as much as your goal needs and as is realistic. Which sessions you do and when does not depend on this curve.`}</p></div></details>`;
+  if (f.values?.length > 4) {
+    tempoChart = simpleLine("tempoChart", f.labels.map(fmtDateShort), f.values, SPORT_COLOR.run);
+    const o = tempoChart.options; o.scales.y.reverse = true; o.scales.y.ticks.callback = v => fmtPaceS(v); o.scales.y.ticks.stepSize = 5;
+    o.plugins.tooltip.callbacks = { title: c => T`Week from ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; tempoChart.update();
+  }
+  $("#tempoChart").parentElement.classList.toggle("hidden", !tempoChart);
 }
-async function pulseStep(day, undo) {
-  await api("/api/pulse-step", { method: "POST", body: JSON.stringify(undo === undefined ? { day } : { day, undo }) });
-  await loadDashboard();
-  if (activeTab === "analyse") loadAnalyse();
-}
+async function holdPaces(on) { await api("/api/pace-hold", { method: "POST", body: JSON.stringify({ on }) }); await loadDashboard(); loadAnalyse(); }
 // hints can be dismissed for the rest of the week, they come back next Monday
 function renderHints(s) {
   const monday = s.week[0].date, hidden = warnHidden(monday);
   const shown = (s.warnings || []).filter(w => !hidden.includes(w));
   const missed = s.missed && !hidden.includes(s.missed) ? s.missed : null;
-  $("#hintBox").innerHTML = (s.pulse?.new ? `<div class="hint"><div>${pulseText(s.pulse)}<div class="hint-acts"><button class="ghost sm" onclick="pulseStep('${s.pulse.day}')">${T`Fine`}</button><button class="ghost sm" onclick="pulseStep('${s.pulse.day}', true)">${T`Take back`}</button></div></div></div>` : "") + (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">${T`Reshuffle rest of week`}</button></div>
+  $("#hintBox").innerHTML = (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">${T`Reshuffle rest of week`}</button></div>
     <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', lastSuggest.missed)">${ic("x")}</button></div>` : "") + (shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
     <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', ...lastSuggest.warnings)">${ic("x")}</button></div>` : "");
 }
@@ -321,7 +339,7 @@ function renderWeek() {
   const days = cur ? s.week : s.next_week, ph = cur ? s.phase : s.next_phase, after = cur ? s.after : s.next_after, monday = days[0].date;
   const item = (icon, title, text, fn) => `<button onclick="this.closest('details').open=false; ${fn}">${ic(icon)}<span>${title}<small>${text}</small></span></button>`;
   $("#weekBox").innerHTML = `<div class="sec-head">
-      <div><h2>${cur ? T`This week` : T`Next week`}</h2>${phaseLine(ph, after)}</div>
+      <div><h2>${cur ? T`This week` : T`Next week`}</h2>${phaseLine(ph, after)}${cur ? paceLine(s.form) : ""}</div>
       <div class="controls">
         ${s.next_week ? `<div class="seg"><button class="${cur ? "active" : ""}" onclick="setWeek('this')">${T`This`}</button><button class="${cur ? "" : "active"}" onclick="setWeek('next')">${T`Next`}</button></div>` : ""}
         <details class="menu"><summary>${T`Change week`}</summary><div class="menu-pop">
@@ -555,7 +573,7 @@ async function loadAnalyse() {
   if (view === "overview") return renderOverview(await api("/api/overview"));
   try { await needChart(); } catch (e) { toast(e.message); return; }
   const get = (...urls) => Promise.all(urls.map(u => api(u)));
-  if (view === "run") { const [r, g] = await get("/api/run-analysis", "/api/gear"); renderGear("#shoeBox", g.filter(x => x.type === "shoes")); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace, r.step); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
+  if (view === "run") { const [r, g] = await get("/api/run-analysis", "/api/gear"); renderGear("#shoeBox", g.filter(x => x.type === "shoes")); renderVo2(r.vo2); renderRoad(r.road); renderForm(r.form); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
   else if (view === "bike") { const [b, c, g] = await get("/api/bike", "/api/power-curve", "/api/gear"); renderGear("#bikeGearBox", g.filter(x => x.type === "bike")); renderBike(b); renderCurve(c); }
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
@@ -829,7 +847,7 @@ function renderRoad(r) {
     options: { interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { align: "start" }, tooltip: { filter: c => c.parsed.y > 0,
       callbacks: { title: c => w[c[0].dataIndex].race ? T`Race week` : T`Week from ${c[0].label}`, label: c => `${c.dataset.label}: ${num(c.parsed.y)} km${c.datasetIndex === 2 && w[c.dataIndex].plan_long ? T`, longest run ${w[c.dataIndex].plan_long} km` : ""}` } } } } });
 }
-function renderPace(e, p) {
+function renderPace(e) {
   effChart?.destroy(); effChart = null;
   $("#effChart").parentElement.classList.toggle("hidden", !e.available);
   if (!e.available) { $("#effNote").innerHTML = `<p class="muted">${T`This needs easy runs with pulse data.`}</p>`; return; }
@@ -839,10 +857,7 @@ function renderPace(e, p) {
   o.plugins.tooltip.callbacks = { title: c => T`Week from ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; effChart.update();
   const t = e.trend, word = t && { up: T`You have become faster`, down: T`You have become slower`, flat: T`This has stayed about the same` }[t.dir];
   $("#effNote").innerHTML = `<p>${t ? T`${word}: ${t.now} /km over the last four weeks, ${t.before} /km in the eight weeks before.` : T`A trend needs a few more easy runs.`}</p>
-    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p>
-    <p>${T`Every four weeks the app checks whether your pulse has changed since your last strong race, or without a race compared with your earlier runs. If two checks in a row say the same, your running paces move by a small step. Your goal, your training days and your long run stay as they are.`}</p></div></details>
-    ${!p ? "" : p.undone ? `<div class="pulse-step"><p>${T`The change of ${fmtDate(p.day)} was taken back.`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', false)">${T`Use it after all`}</button></div>`
-      : `<div class="pulse-step">${pulseText(p)}<p class="muted">${T`Since ${fmtDate(p.day)}`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', true)">${T`Take back`}</button></div>`}`;
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p></div></details>`;
 }
 function renderLongRuns(l) {
   $("#longBox").innerHTML = l.available ? `<p>${T`This is how much pace you lost in the second half at the same pulse. Below ${l.steady} % counts as steady.`}</p>

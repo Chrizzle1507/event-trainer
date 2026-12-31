@@ -1,24 +1,34 @@
-"""What the pulse says about the form: the same pace with fewer heartbeats means fitter.
+"""Your form, day by day. The paces of the plan come from here.
 
-One run proves nothing: heat, sleep and tired legs move the pulse by several beats. So the easy runs of eight weeks are
-taken together, looked at once every four weeks, and a change only counts when two looks in a row say the same. The steps
-are worked out from the recordings each time, only the ones that were taken back are stored.
+Everything that says something about the form goes into one running estimate (a small Kalman filter):
+- the VO2max of the watch,
+- the pulse of the easy runs: the same pace with fewer heartbeats means fitter,
+- the training of the last weeks with its training effect: a small push up or down until the next measurement,
+- days without training: nothing happens for five days, then about 1 % is lost in three to four days, half of that if
+  another endurance sport goes on. It comes back as fast as it went.
+One run moves the estimate only a little, because heat, sleep and tired legs move the pulse by several beats. A race or a
+hard run says how fast somebody was on that day, this curve says what became of it since then.
 """
 from __future__ import annotations
 
-import collections
 import datetime as dt
 import math
 import statistics
 from typing import Any
 
 from . import db
-from .athlete import sessions
+from .athlete import WEEK, monday, sessions
 
-BLOCK, LOOK, NEED = 28, 56, 5               # days between two looks, days each one goes back, easy runs it needs
-STEP, NOISE, CLEAR = .03, .045, 2                     # the most one step may change, how much single runs scatter, how far beyond that counts
-REST, COOL = 40, 12                         # pulse at which the line pace over pulse starts, °C from which heat costs beats
+REST, COOL = 40, 12                         # pulse at which the line pace over pulse starts, degrees from which heat costs beats
+WALK = .008                                 # how much the form can change in a week without a visible reason
+PULSE, WATCH = .045, .02                    # how much single runs and the VO2max of the watch scatter
+LOSS, FREE, MOST = .003, 5, .2              # lost per day without training, days that cost nothing, most that is lost
+PUSH, FADE = .0025, .006                    # a week with twice the usual training, a month without any measurement
 _cache: dict[str, Any] = {}
+
+
+def _key() -> tuple:
+    return str(db.DB_PATH), db.version(), dt.date.today().isoformat()
 
 
 def _steady(series: dict[str, Any]) -> tuple[float, float] | None:
@@ -46,83 +56,137 @@ def runs() -> list[tuple[dt.date, float, Any, float]]:
     return _cache["rows"]
 
 
-def _level(rows: list[tuple[dt.date, float, Any, float]], day: dt.date) -> tuple[float, float, int, Any] | None:
-    """(level, how sure it is, runs, watch). The newest runs count most, four weeks earlier half as much. Only runs with the
-    watch that was used most, because two watches can differ by several beats."""
-    near = [(x, .5 ** ((day - d).days / 28), w) for d, x, w, _ in rows if day - dt.timedelta(days=LOOK) <= d < day]
-    watch = collections.Counter(w for _, _, w in near).most_common(1)[0][0] if near else None
-    near = [(x, k) for x, k, w in near if w == watch]
-    if len(near) < NEED:
-        return None
-    total = sum(w for _, w in near)
-    return sum(x * w for x, w in near) / total, NOISE * math.sqrt(sum(w * w for _, w in near)) / total, len(near), watch
-
-
-def steps(since: dt.date | None) -> list[dict[str, Any]]:
-    """The changes since a day on which the form was known, for example a race. Without one they are counted from the first
-    recorded runs on."""
-    rows, today, undone, out = runs(), dt.date.today(), db.get_setting("pulse_undone") or [], []
-    if not rows:
-        return []
-    seen, before, blind = _level(rows, since + dt.timedelta(days=8)) if since else None, 0, 0
-    now, watch, held = seen and seen[0], seen and seen[3], None
-    for k in range(((since or rows[0][0]).toordinal() // BLOCK + 1) * BLOCK + 1, today.toordinal() + 1, BLOCK):        # always the same Mondays, so nothing jumps in between
-        day = dt.date.fromordinal(k)
-        seen = _level(rows, day)
-        if not seen:
-            before, blind = 0, blind + 1
-            continue
-        # a new watch is no change of the form, so the comparison starts again. After months without runs, too, if there was no race
-        if not now or seen[3] != watch or (not since and blind > 2):
-            now, watch, held, before, blind = seen[0], seen[3], None, 0, 0
-            continue
-        diff, blind = seen[0] / now - 1, 0
-        way = 0 if abs(diff) < CLEAR * seen[1] else 1 if diff > 0 else -1
-        if way and way == before:
-            if day.isoformat() in undone:                       # taken back: what the pulse shows now is the new normal
-                now, held, way = seen[0], held or now, 0
-                out.append({"day": day, "by": 0.0, "runs": seen[2]})
+def idle(sport: str) -> dict[dt.date, float]:
+    """Share of the form that is lost to days without this sport, for every day since the first session."""
+    key = _key()
+    if _cache.get(("idle", sport)) and _cache["idle", sport][0] == key:
+        return _cache["idle", sport][1]
+    rows = [s for s in sessions() if s["min"] >= 15 or s["sport"] == sport]
+    mine, others = {s["day"] for s in rows if s["sport"] == sport}, {s["day"] for s in rows if s["sport"] != sport}
+    out: dict[dt.date, float] = {}
+    if mine:
+        day, last, other, lost = min(mine), min(mine), dt.date.min, 0.0
+        while day <= dt.date.today():
+            last, other = day if day in mine else last, day if day in others else other
+            if (day - last).days > FREE:
+                lost = min(MOST, lost + LOSS * (.5 if (day - other).days <= FREE else 1))
             else:
-                by = max(-STEP, min(STEP, diff))
-                now, held = now * (1 + by), None
-                out.append({"day": day, "by": by, "runs": seen[2]})
-        before = way
-    if out:
-        out[-1]["level"] = held or now
+                lost = max(0.0, lost - LOSS)
+            out[day] = lost
+            day += dt.timedelta(days=1)
+    _cache["idle", sport] = (key, out)
     return out
 
 
-def without_last(taken: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The same steps as if the last one had not happened."""
-    last = taken[-1]
-    return taken[:-1] + [{**last, "by": 0.0, "level": last["level"] / (1 + last["by"])}]
+def lost(sport: str) -> float:
+    return idle(sport).get(dt.date.today(), 0.0)
 
 
-def learn(fit: dict[str, Any], seen: float | None, taken: list[dict[str, Any]] | None = None) -> tuple[float, float | None]:
-    """(VDOT, usual easy pace in s/km) with what the pulse says.
+def curve() -> dict[dt.date, tuple[float, float, int]]:
+    """For every day: (form, metres per minute for each heartbeat, measurements in the last eight weeks). Form is a logarithm
+    without a unit, only the difference between two days means something."""
+    key = _key()
+    if _cache.get("curve") and _cache["curve"][0] == key:
+        return _cache["curve"][1]
+    gone, seen, out = idle("run"), {}, {}
+    for day, value, watch, _ in runs():
+        seen.setdefault(day, []).append((1, math.log(value), watch))
+    if gone:
+        week = None
+        for text, value in db.get_vo2max("run"):
+            day = dt.date.fromisoformat(text)
+            if value > 0 and (week is None or (day - week).days >= 6):       # the value of the watch is smooth, one a week is enough
+                seen.setdefault(max(day, min(gone)), []).append((2, math.log(value), None))
+                week = day
+    push = {}
+    for s in sessions():
+        push[s["day"]] = push.get(s["day"], 0) + max(0.0, s.get("te", 0) - 2)                   # below 2 it does not train anything
+    # state: form, level of the pulse, level of the watch. The levels are different for everybody and found on the way
+    x, p = [0.0, 0.0, 0.0], [[.04, 0.0, 0.0], [0.0, 25.0, 0.0], [0.0, 0.0, 25.0]]
+    device, before, found = None, 0.0, []
+    for day in sorted(gone):
+        p[0][0] += WALK ** 2 / 7
+        x[0] -= gone[day] - before
+        before = gone[day]
+        if (day - min(gone)).days >= 84:
+            usual = sum(push.get(day - dt.timedelta(days=k), 0) for k in range(1, 85)) / 3
+            if usual > 2:
+                x[0] += PUSH / 7 * (min(2.0, sum(push.get(day - dt.timedelta(days=k), 0) for k in range(1, 29)) / usual) - 1)
+        found = [d for d in found if (day - d).days <= 56]
+        if not found or (day - found[-1]).days > 28:
+            x[0] -= FADE / 30.4
+        for kind, value, watch in seen.get(day, []):
+            if kind == 1 and watch != device:                       # a new watch counts differently, that is no change of the form
+                device = watch
+                for k in range(3):
+                    p[1][k] = p[k][1] = 0.0
+                p[1][1] = 25.0
+            h = (1, kind == 1, kind == 2)
+            miss = value - sum(a * b for a, b in zip(h, x))
+            ph = [sum(row[k] * h[k] for k in range(3)) for row in p]
+            total = sum(a * b for a, b in zip(h, ph)) + (PULSE if kind == 1 else WATCH) ** 2
+            miss = max(-1.5 * total ** .5, min(1.5 * total ** .5, miss))       # a sensor that slips may not count fully
+            for i in range(3):
+                x[i] += ph[i] / total * miss
+            p = [[p[i][k] - ph[i] * ph[k] / total for k in range(3)] for i in range(3)]
+            found.append(day)
+        out[day] = (x[0], math.exp(x[0] + x[1]), len(found))
+    _cache["curve"] = (key, out)
+    return out
 
-    With a race: an old race already counts a little less every month. If the pulse shows a loss, the larger of the two
-    counts, never both. Without one the paces come from the easy runs of the last five months. Somebody who keeps to them
-    would never get faster, so they are moved to the pace that takes the usual effort of the last year with the form of today."""
-    taken = steps(fit.get("proof")) if taken is None else taken
-    if not taken:
-        return fit["vdot"], seen
-    if fit.get("proof"):
-        k = math.prod(1 + s["by"] for s in taken)
-        return (fit["vdot"] * k if k > 1 else min(fit["vdot"], fit["raw"] * k) if k < 1 else fit["vdot"]), seen
-    last, today = taken[-1], dt.date.today()
-    if fit["source"] != "runs" or not seen or (today - last["day"]).days > 300:
-        return fit["vdot"], seen
-    rows = [r for r in runs() if (today - r[0]).days <= 365]
-    rows = [r for r in rows if r[2] == rows[-1][2]]             # only the watch of today
-    speeds = [x * effort for day, x, _, effort in rows if (today - day).days <= 150]
-    k = max(.92, min(1.08, last["level"] * statistics.median(r[3] for r in rows) / statistics.median(speeds))) if len(speeds) >= NEED else 1
-    return fit["vdot"] * k, seen / k
+
+def today() -> dt.date:
+    """The paces of a week come from everything before it, so they do not change between Monday and Sunday. Only a break
+    counts at once."""
+    now, gone = dt.date.today(), idle("run")
+    sunday = monday(now) - dt.timedelta(days=1)
+    return now if sunday not in gone or gone.get(now, 0) > gone[sunday] else sunday
 
 
-def undo(day: str, back: bool = True) -> None:
-    """Take a step back, or use it after all."""
-    db.set_setting("pulse_undone", sorted({d for d in db.get_setting("pulse_undone") or [] if d != day} | ({day} if back else set())))
+def since(day: dt.date, until: dt.date | None = None) -> float:
+    """What the form of a day is worth now: 1.02 = 2 % fitter than then. A few days more are taken into account, because one
+    run alone says little about a day."""
+    line, until = curve(), until or today()
+    if not line:
+        return max(.8, 1 - FADE * max(0.0, (until - day).days / 30.4 - 1))
+    first = min(line)
+    day = min(max(day + dt.timedelta(days=8), first + dt.timedelta(days=14)), until)
+    return math.exp(line[until][0] - line[day][0]) if day in line and until in line else 1.0
+
+
+def easy_now(pace: float | None) -> float | None:
+    """The usual easy pace (s/km of the last five months) with the form of today. Somebody who keeps to their paces would
+    never get faster otherwise. With pulse: the pace that takes the usual effort of the last year."""
+    line, day = curve(), today()
+    if not pace or day not in line:
+        return pace
+    rows = [r for r in runs() if 0 <= (day - r[0]).days <= 365]
+    rows = [r for r in rows if r[2] == rows[-1][2]]
+    speeds = [x * effort for d, x, _, effort in rows if (day - d).days <= 150]
+    if len(speeds) >= 5 and line[day][2] >= 5:
+        k = line[day][1] * statistics.median(r[3] for r in rows) / statistics.median(speeds)
+    else:
+        own = [line[s["day"]][0] for s in sessions() if s["sport"] == "run" and not s["hard"] and 0 <= (day - s["day"]).days <= 150]
+        k = math.exp(line[day][0] - statistics.mean(own)) if own else 1
+    return pace / max(.85, min(1.12, k))
+
+
+def reasons(days: int = 28) -> dict[str, Any]:
+    """What the last weeks did to the form, for the page: change in %, VO2max, pulse at the same pace, training, days off."""
+    line, end = curve(), today()
+    begin = end - dt.timedelta(days=days)
+    if begin not in line or end not in line:
+        return {"available": False}
+    rows = [r for r in runs() if r[0] > end - dt.timedelta(days=365)]
+    beats = None
+    if len(rows) >= 5 and line[end][2] >= 5:
+        effort = statistics.median(r[3] for r in rows)
+        beats = round(effort * (math.exp(line[begin][0] - line[end][0]) - 1))
+    vo2 = [(dt.date.fromisoformat(d), v) for d, v in db.get_vo2max("run")]
+    at = lambda day: next((round(v, 1) for d, v in reversed(vo2) if d <= day and (day - d).days <= 45), None)
+    good = lambda a, b: sum(1 for s in sessions() if a < s["day"] <= b and s.get("te", 0) >= 3)
+    return {"available": True, "change": round(100 * (math.exp(line[end][0] - line[begin][0]) - 1), 1), "vo2": [at(begin), at(end)], "beats": beats,
+            "good": [round(good(begin - dt.timedelta(days=3 * days), begin) / 3, 1), good(begin, end)], "off": lost("run") > .001, "measured": line[end][2]}
 
 
 def bike_blocks(ftp: int | None, days: int = 365, most: int = 10) -> list[dict[str, Any]]:

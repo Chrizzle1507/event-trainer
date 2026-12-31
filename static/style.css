@@ -490,5 +490,5 @@ button.row { cursor: pointer; } button.row:hover { background: var(--fill); } bu
   .brand { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin .ic { animation-duration: 3s; } button, .fold > summary::after { transition: none; } }
-.hint .hint-acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; }
-.pulse-step { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); } .pulse-step p + p { margin-top: 6px; } .pulse-step button { margin-top: 10px; }
+.pace-line .act-name { display: inline; text-decoration: underline; text-underline-offset: 3px; }
+#formBox > button { margin-block: 14px; } .pace-held { margin-top: 14px; }

@@ -27,6 +27,8 @@ from .library import Rider, Runner, Session
 # swim (m), bike (km), run (km). The run names the distance, as everywhere in the app.
 TRI = {5.0: (750, 20), 10.0: (1500, 40), 21.1: (1900, 90), 42.2: (3800, 180)}
 REST = ("rest", "run", tr("Rest day / mobility"), "easy")
+# (vdot below, gain per good week, most in one plan): beginners get faster much quicker than somebody close to their limit
+GAIN = [(32, .009, .15), (40, .006, .10), (48, .0042, .075), (56, .003, .05), (99, .0018, .03)]
 ORDER = {"long": 0, "brick": 1, "quality": 2}
 
 
@@ -48,12 +50,15 @@ def predict(me: Athlete, km: float, vdot: float, longest: float, weekly: float) 
     return time * (1 + .15 * max(0.0, 1 - longest / (.8 * km)))
 
 
-def paces(me: Athlete, goal: dict[str, Any], taken: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def paces(me: Athlete, goal: dict[str, Any], gain: float = 0.0, live: bool = False, fit: dict[str, Any] | None = None) -> dict[str, Any]:
     """Training paces in s/km. Race pace is the pace of your goal, but never much faster than what you can run
-    today: training at a wish makes nobody fast, it only makes them tired. The pulse of the
-    last weeks moves them in small steps, see trend.py. `taken` asks what they would be with other steps."""
-    fit = me.fitness()
-    v, seen = trend.learn(fit, me.easy_pace(), taken)
+    today: training at a wish makes nobody fast, it only makes them tired. They follow the
+    form of today, see trend.py. gain = how much fitter somebody should be in a later week. live = also if the paces are held."""
+    fit = fit or me.fitness()
+    v, seen = fit["vdot"], trend.easy_now(me.easy_pace())
+    if (hold := db.get_setting("pace_hold")) and not live and fit["source"] != "guess":
+        v, seen = hold["vdot"], hold["easy"] or seen
+    v, seen = v * (1 + gain), seen and seen / (1 + gain)
     race = (goal.get("target_km") or 10.0) if goal.get("sport") in ("run", "tri") else 10.0
     if fit["source"] == "race":
         easy = (pace_at(v, .72), pace_at(v, .62))
@@ -65,14 +70,13 @@ def paces(me: Athlete, goal: dict[str, Any], taken: list[dict[str, Any]] | None 
         easy = (pace_at(v, .72), pace_at(v, .6))
     easy = (max(easy[0], pace_at(v, .87) * 1.05), max(easy[1], pace_at(v, .87) * 1.12))      # long breaks slow the fast end first
     want = goal["goal_time_s"] / race if goal.get("goal_time_s") and goal.get("sport") == "run" else None
-    top = max(v, fit["vdot"]) if want else v                    # a higher pulse slows the training down, never the pace of your goal
-    can = analytics.vdot_race_time(top, race) / race
+    can = analytics.vdot_race_time(v, race) / race
     if race >= 15:
         can *= analytics._durability(race, race * .7, weekly_km=race * 1.25)
     if fit["source"] != "race":
         can *= 1.03
-    rp = want if want and want >= can * .945 else can * .965 if want else can * (1.05 if goal.get("sport") == "tri" else 1)
-    rp = max(rp, pace_at(top, .965) * (1.02 if race >= 8 else .985))
+    rp = max(want, can * .945) if want else can * (1.05 if goal.get("sport") == "tri" else 1)
+    rp = max(rp, pace_at(v, .965) * (1.02 if race >= 8 else .985))
     if goal.get("sport") == "run":                              # a goal far below what you can do does not slow the training down
         rp = min(rp, can * 1.05, max(easy[1], can))
     return {"easy": easy, "T": pace_at(v, .87), "I": pace_at(v, .965), "RP": rp, "want": want, "can": can, "capped": bool(want and want < can * .945),
@@ -80,9 +84,9 @@ def paces(me: Athlete, goal: dict[str, Any], taken: list[dict[str, Any]] | None 
             "HM": analytics.vdot_race_time(v, 21.0975) / 21.0975, "MP": analytics.vdot_race_time(v, 42.195) / 42.195}
 
 
-def old_paces(goal: dict[str, Any], taken: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def old_paces(goal: dict[str, Any], live: bool = False) -> dict[str, Any]:
     """The same paces in the form the rest of the app uses."""
-    p, f = paces(_me(goal), goal, taken), analytics._fmt_pace
+    p, f = paces(_me(goal), goal, live=live), analytics._fmt_pace
     e = sum(p["easy"]) / 2
     return {"interval": f(p["I"]), "tempo_lo": f(p["P10"]), "tempo_hi": f(p["T"]), "easy_lo": f(p["easy"][0]), "easy_hi": f(p["easy"][1]), "easy_min_per_km": e / 60,
             "I": f(p["I"]), "T": f(p["T"]), "MP": f(p["RP"] if (goal.get("target_km") or 0) >= 30 else p["MP"]), "E": f(e), "P10": f(p["P10"]), "P7": f((p["P5"] + p["P10"]) / 2),
@@ -306,7 +310,8 @@ class _Season:
         self.start = _start(self.cfg)
         self.first = dt.date.fromisoformat(self.prof.get("created") or self.start.isoformat())
         self.me = Athlete(self.prof, self.start)
-        self.p = paces(self.me, goal)
+        self.fit = self.me.fitness()
+        self.p = paces(self.me, goal, fit=self.fit)
         self.ftp, self.sure = power()
         self.caps = day_caps(self.cfg)
         want = {k: int(v or 0) for k, v in (self.cfg.get("sessions") or {}).items()}
@@ -374,6 +379,23 @@ class _Season:
             return first * i / before
         return max(0.0, min(1.0, first + (1 - first) * (i - before) / max(1, ramp - 1)))
 
+    def gain(self, i: int) -> float:
+        """How much fitter than today somebody should be in week i, so the paces of the plan lead towards the race. It is as
+        much as the goal needs, but never more than what is usual. When the week comes, the real form takes over. Easy runs
+        stay at the pace of today, there is no reason to hurry them."""
+        now = (self.me.now - self.start).days // 7
+        good = lambda first, last: sum(1 for k in range(max(0, first), last) if k < self.build_n and not self.easier(k))
+        rate, most = next(g[1:] for g in GAIN if self.p["vdot"] < g[0])
+        need = self.p["can"] / self.p["want"] - 1 if self.p["want"] else 0
+        step = max(.5 * rate, min(rate, need / max(1, good(now, self.build_n))))
+        return min(most, step * good(now, i)) if i > now else 0.0
+
+    def trial(self, i: int, load: float) -> bool:
+        """A hard 5 km run on your own in every second recovery week. Nothing shows the form better, and it is good practice."""
+        mon = self.start + i * WEEK
+        near = any(abs((dt.date.fromisoformat(e["date"]) - mon).days) <= 24 for e in self.others)
+        return self.easier(i) and (self.build_n - i) % 8 == 4 and load >= 90 and self.sport == "run" and not near and not self.prof.get("slow") and not self.prof.get("hurt")
+
     def plain(self, mon: dt.date) -> bool:
         """New to running: texts without jargon, no hard sessions."""
         return self.me.usual("run", mon) < 90 and self.p["source"] != "race"
@@ -439,7 +461,7 @@ class _Season:
         if self.taper == 0 and i == self.total - 2:                 # short races: only a slightly shorter week before
             load, long = {s: v * .85 for s, v in load.items()}, {s: v * .75 for s, v in long.items()}
         ctx = {"i": i, "mon": mon, "phase": phase, "rec": rec, "easy": easy, "soft": soft, "load": load, "long": long, "f": self.frac(i)}
-        runner = self.runner = Runner(self.p, self.plain(mon), self.nonstop(i, mon))
+        runner = self.runner = Runner({**paces(self.me, self.goal, self.gain(i), fit=self.fit), "easy": self.p["easy"]}, self.plain(mon), self.nonstop(i, mon))
         rider = Rider(self.ftp, self.sure, self.me.ride_speed())
         if race_week:
             main, extra, left = self.race_week(ctx, runner, rider), {}, []
@@ -559,13 +581,16 @@ class _Season:
         long = min(c["long"]["run"], load * part) if n > 1 else min(c["long"]["run"], load)
         hard: list[Callable[[float], Session]] = []
         tri = self.sport == "tri"
-        style, share = "easy", .25
+        style, share, test = "easy", .25, False
         if steady and not run.plain:
             two = n >= 4 and load >= 230 and phase in ("Build", "Peak") and self.timed and not (c["rec"] or c["soft"] or self.prof.get("slow") or tri)
             if not c["rec"] or load >= 150:
                 hard = self.run_quality(c, run, 2 if two else 1, load)
             if n == 2 and not self.timed and i % 2:
                 hard = []
+            test = self.trial(i, load) and c["rec"]
+            if test:
+                hard = [lambda m: run.trial()]
             if self.km >= 15 and not tri and not c["rec"] and not c["soft"]:
                 turn = (self.build_n - i) % 2 == 1                  # every second week, the last long one included
                 if self.timed and phase in ("Build", "Peak") and turn:
@@ -580,7 +605,7 @@ class _Season:
         out = []
         if n > 1 or not hard:
             step = 5 if run.plain or run.walks(long) else None
-            minutes = step * round(long / step) if step else round(long * 60 / run.e) * run.e / 60
+            minutes = step * round(long / step) if step else math.floor(long * 60 / run.e + .35) * run.e / 60
             out.append(self.item("run", "long", max(20, minutes), lambda m: run.long(m, style, share)))
         hard = hard[: max(0, n - len(out))]
         dose = min(80, max(38, 26 + .16 * load)) if steady else min(39, 15 + 3 * (4 + i // 3), load * .42)
@@ -590,6 +615,7 @@ class _Season:
         most = max(load, min(load * 1.06, allowed(self.me, "run", mon), self.top["run"])) if fair > least else load       # a little more before the hard run shrinks
         if steady and most - long < dose + short:
             dose = max(35, most - long - short)
+        dose = run.trial()["min"] if test else dose
         for make in hard:
             out.append(self.item("run", "quality", dose, make))
         rest = n - len(out)
@@ -636,10 +662,10 @@ class _Season:
         H = lambda m: run.hills(min((m - 25) / 3, 12))
         def R(m: float) -> Session:
             cap = (.075 if km < 8 else .09 if km < 15 else .15 if km < 30 else .2) * load
-            return run.race_pace(max(1.6, min((m - 25) / (1.5 if km < 15 else 1.2), cap) * 60 / self.p["RP"]), km, i)
+            return run.race_pace(max(1.6, min((m - 25) / (1.5 if km < 15 else 1.2), cap) * 60 / run.p["RP"]), km, i)
         if phase == "Taper":
-            most = min(2.4 if km < 15 else 5 if km < 30 else 6, max(1.6, .2 * load * 60 / self.p["RP"]))
-            return [lambda m: run.race_pace(max(1.2, min(most, (m - 25) * 60 / self.p["RP"])), km, 0, tr("Race pace, short"))]
+            most = min(2.4 if km < 15 else 5 if km < 30 else 6, max(1.6, .2 * load * 60 / run.p["RP"]))
+            return [lambda m: run.race_pace(max(1.2, min(most, (m - 25) * 60 / run.p["RP"])), km, 0, tr("Race pace, short"))]
         if self.sport == "tri":
             plan = {"Base": (T, H), "Build": (T, V), "Peak": (T, T)}[phase]
             return [plan[i % 2]]
