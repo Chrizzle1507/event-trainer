@@ -220,15 +220,15 @@ class Athlete:
             value = analytics.vdot_for_time(told["s"], told["km"])
             if recorded("run"):                                 # entered before there was data: now the recordings set the limit
                 value = min(value, 1.08 * self.fitness(answers=False)["before"])
-            efforts.append((value, self.start))
+            efforts.append((value, self.start, value))
         hard = {s["id"] for s in sessions() if s["sport"] == "run" and s["hard"]}
         soft = []
         for days in (60, 150, 365, 540):                        # an old race still counts, but a little less every month
             for e in analytics.best_efforts(days):
                 if 4.9 <= e["distance"] <= 21.2:
                     day = dt.date.fromisoformat(e["date"][:10])
-                    value = analytics.vdot_for_time(e["time"], e["distance"]) * (1 - .006 * max(0.0, (today - day).days / 30.4 - 1))
-                    (efforts if e["activity_id"] in hard else soft).append((value, day))
+                    raw = analytics.vdot_for_time(e["time"], e["distance"])
+                    (efforts if e["activity_id"] in hard else soft).append((raw * (1 - .006 * max(0.0, (today - day).days / 30.4 - 1)), day, raw))
         soft = [max(soft)[0]] if soft else []
         easy = self.easy_pace()
         most = self.ceiling()
@@ -236,11 +236,11 @@ class Athlete:
         watch = analytics._latest_vo2()
         if watch and not efforts:                               # the VO2max of the watch is usually a bit too kind
             soft.append(min(watch * .92, most))
-        proof = None
+        proof = raw = None
         if efforts:
-            (best, proof), source = max(efforts), "race"
+            (best, proof, raw), source = max(efforts), "race"
             if by_easy > best * 1.12:                           # nobody jogs that fast, so it was no race
-                best, source = by_easy, "runs"
+                best, source, raw = by_easy, "runs", None
         elif by_easy or soft:
             best, source = max([by_easy] + soft), "runs"
         else:
@@ -250,7 +250,7 @@ class Athlete:
         loss = 0.0
         if off >= 3 and not (proof and proof >= self.now - back * WEEK):                                          # about 1 % per week off, and back in half the time
             loss = min(.12, .012 * off) * max(0.0, 1 - back / max(2, off * .6))
-        return {"vdot": max(18.0, best * (1 - loss)), "source": source, "loss": loss, "before": best}
+        return {"vdot": max(18.0, best * (1 - loss)), "source": source, "loss": loss, "before": best, "proof": raw and proof, "raw": raw}
 
     # ----- cycling and swimming -----
 

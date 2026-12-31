@@ -6,7 +6,7 @@ import unittest
 
 from tests.base import Case, Day, config, real_date
 
-from app import main, athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions
+from app import main, athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions, trend
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -406,6 +406,73 @@ class Person(Case):
         after = suggestions.plan_overview(ev["id"])["weeks"][3]
         self.assertLess(after["long"]["km"], before)
         self.assertFalse([x for x in after["sessions_list"] if x["kind"] == "quality"])
+
+
+class Pulse(Case):
+    """The pulse of easy runs moves the running paces: slowly, with a reason, and never the goal."""
+
+    def runner(self, now: int, odd: tuple[int, int] | None = None, weeks: int = 30) -> dict:
+        """A race 30 weeks ago, then the same easy runs. The pulse is 140 at first and `now` in the last 16 weeks. `odd`: (week, pulse)."""
+        start = Day.now - dt.timedelta(weeks=weeks)
+        race = self._row(start, "run", 10, 42)
+        race.update(avg_hr=172, training_load=300, raw=json.dumps({"trainingEffectLabel": "LACTATE_THRESHOLD", "aerobicTrainingEffect": 4.6}))
+        rows = [race]
+        for w in range(-8, weeks):
+            for d in (2, 4, 6):
+                r = self._row(start + dt.timedelta(weeks=w, days=d), "run", 9, 9 * 5.6)
+                r["avg_hr"] = (odd[1] if odd and w == odd[0] else 140 if w < weeks - 16 else now) + (d - 4)
+                rows.append(r)
+        db.upsert_activities(rows)
+        t = list(range(0, 2521, 30))
+        db.set_series(race["id"], {"time_s": t, "distance_km": [x / 252 for x in t], "hr": [172] * len(t)})
+        return self.event(21.0975, 14, goal=5700)
+
+    def paces(self, ev: dict, **kw) -> dict:
+        return coach.paces(coach._me(ev), ev, **kw)
+
+    def test_slower_and_back(self) -> None:
+        ev = self.runner(152)
+        self.assertEqual(coach._me(ev).fitness()["source"], "race")
+        old, new = self.paces(ev, taken=[]), self.paces(ev)
+        self.assertGreater(new["T"], old["T"])
+        self.assertGreater(new["easy"][0], old["easy"][0])
+        self.assertEqual(new["RP"], old["RP"])
+        step = suggestions.build()["pulse"]
+        self.assertFalse(step["faster"])
+        self.assertGreaterEqual(step["runs"], 5)
+        found = trend.steps(coach._me(ev).fitness()["proof"])
+        self.assertTrue(all(abs(s["by"]) <= trend.STEP + 1e-9 for s in found))
+        self.assertTrue(all((b["day"] - a["day"]).days >= trend.BLOCK for a, b in zip(found, found[1:])))
+        for s in found:
+            trend.undo(s["day"].isoformat())
+        self.assertAlmostEqual(self.paces(ev)["T"], old["T"])
+        self.assertTrue(suggestions.build()["pulse"]["undone"])
+        for s in found:
+            trend.undo(s["day"].isoformat(), False)
+        self.assertAlmostEqual(self.paces(ev)["T"], new["T"])
+
+    def test_faster(self) -> None:
+        ev = self.runner(130)
+        self.assertLess(self.paces(ev)["T"], self.paces(ev, taken=[])["T"])
+        self.assertTrue(suggestions.build()["pulse"]["faster"])
+
+    def test_nothing_to_learn(self) -> None:
+        for now, odd in ((140, None), (140, (20, 165)), (140, (29, 165)), (141, None)):
+            with self.subTest(now=now, odd=odd):
+                self.setUp()
+                ev = self.runner(now, odd)
+                self.assertEqual(trend.steps(coach._me(ev).fitness()["proof"]), [])
+                self.assertIsNone(suggestions.build()["pulse"])
+
+    def test_bike_blocks(self) -> None:
+        self.activity((Day.now - dt.timedelta(days=2), "bike", 30, 60))
+        t = list(range(0, 3600, 20))
+        watts = [200 if 600 <= x < 1500 or 1800 <= x < 2700 else 120 for x in t]
+        db.set_series(1, {"time_s": t, "power": watts, "hr": [150 if w == 200 else 120 for w in watts]})
+        block, = trend.bike_blocks(220)
+        self.assertEqual((block["watts"], block["hr"]), (200, 150))
+        self.assertAlmostEqual(block["min"], 30, delta=2)
+        self.assertEqual(trend.bike_blocks(None), [])
 
 
 class EverySetup(Case):

@@ -20,11 +20,14 @@ The interface speaks English and German (switch it in the settings).
   of jogging or any marathon in four weeks from zero, are refused with a time, distance or date that works
 - **What you really did counts**: every week is calculated from the weeks before it. Missed sessions are not caught
   up, and after a break or an injury training starts again short and easy
+- **Learns from your pulse**: a lower pulse at the same pace means you are fitter. Every four weeks the app compares
+  your easy runs with the time of your last strong race. When two checks in a row agree, your running paces move by a
+  small step, 3 % at most. You see why, and one click takes it back. Your goal and your training days stay as they are
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns
 - **Analysis**: VO₂max from Garmin, how far you can already hold your goal pace, easy pace at the same pulse,
-  long run stability, power curve, fitness and fatigue, race times, kilometres of your shoes and bikes
+  long run stability, power curve, hard blocks on the bike with their pulse, fitness and fatigue, race times, kilometres of your shoes and bikes
 - **Recovery** (optional, off by default): sleep, resting heart rate and HRV with your usual range, for people
   who wear the watch at night. Switch it on in the settings. It only shows numbers, the plan does not use them
 - **Map**: heat map of your routes
@@ -200,6 +203,7 @@ app/
   athlete.py       what your recorded sessions say about you: volume, breaks, fitness, watts
   coach.py         the season: how much each week, which sessions, on which day
   library.py       all sessions with their steps, used for the texts and for the watch
+  trend.py         what the pulse says about the form, small steps for the running paces
   outlook.py       is the goal realistic, notes on weak points, recommended week, race day
   focus.py         training without an event
   recovery.py      the days after a race

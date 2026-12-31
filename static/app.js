@@ -286,12 +286,23 @@ function renderToday(s) {
     </div>
     ${g && !g.is_default && g.days_left ? `<div class="countdown"><b>${g.days_left}</b><span>${T`days until ${esc(g.name)}`}</span></div>` : ""}`;
 }
+// what the pulse of the last weeks changed in the running paces
+function pulseText(p) {
+  return `<p><b>${p.faster ? T`Your running paces are now a little faster` : T`Your running paces are now a little slower`}</b></p>
+    <p>${p.faster ? T`In the last two months your pulse at the same pace was lower than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was higher than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.`}
+    ${T`Easy runs: ${p.easy[1]} instead of ${p.easy[0]} /km. Tempo runs: ${p.tempo[1]} instead of ${p.tempo[0]} /km.`}</p>`;
+}
+async function pulseStep(day, undo) {
+  await api("/api/pulse-step", { method: "POST", body: JSON.stringify(undo === undefined ? { day } : { day, undo }) });
+  await loadDashboard();
+  if (activeTab === "analyse") loadAnalyse();
+}
 // hints can be dismissed for the rest of the week, they come back next Monday
 function renderHints(s) {
   const monday = s.week[0].date, hidden = warnHidden(monday);
   const shown = (s.warnings || []).filter(w => !hidden.includes(w));
   const missed = s.missed && !hidden.includes(s.missed) ? s.missed : null;
-  $("#hintBox").innerHTML = (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">${T`Reshuffle rest of week`}</button></div>
+  $("#hintBox").innerHTML = (s.pulse?.new ? `<div class="hint"><div>${pulseText(s.pulse)}<div class="hint-acts"><button class="ghost sm" onclick="pulseStep('${s.pulse.day}')">${T`Fine`}</button><button class="ghost sm" onclick="pulseStep('${s.pulse.day}', true)">${T`Take back`}</button></div></div></div>` : "") + (missed ? `<div class="hint"><div><p>${esc(missed)}</p><button class="ghost sm" onclick="rebalanceWeek('${monday}')">${T`Reshuffle rest of week`}</button></div>
     <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', lastSuggest.missed)">${ic("x")}</button></div>` : "") + (shown.length ? `<div class="hint"><div>${shown.map(w => `<p>${w}</p>`).join("")}</div>
     <button class="quiet" title="${T`Hide for this week`}" aria-label="${T`Hide this hint for this week`}" onclick="hideWarns('${monday}', ...lastSuggest.warnings)">${ic("x")}</button></div>` : "");
 }
@@ -544,7 +555,7 @@ async function loadAnalyse() {
   if (view === "overview") return renderOverview(await api("/api/overview"));
   try { await needChart(); } catch (e) { toast(e.message); return; }
   const get = (...urls) => Promise.all(urls.map(u => api(u)));
-  if (view === "run") { const [r, g] = await get("/api/run-analysis", "/api/gear"); renderGear("#shoeBox", g.filter(x => x.type === "shoes")); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
+  if (view === "run") { const [r, g] = await get("/api/run-analysis", "/api/gear"); renderGear("#shoeBox", g.filter(x => x.type === "shoes")); renderVo2(r.vo2); renderRoad(r.road); renderPace(r.pace, r.step); renderLongRuns(r.long); renderCompare(r.compare); renderHeat(r.heat); }
   else if (view === "bike") { const [b, c, g] = await get("/api/bike", "/api/power-curve", "/api/gear"); renderGear("#bikeGearBox", g.filter(x => x.type === "bike")); renderBike(b); renderCurve(c); }
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
@@ -627,6 +638,10 @@ function renderBike(b) {
   ].join("");
   $("#bikeZones").innerHTML = b.zones.length ? `<table><tbody>${b.zones.map(z => `<tr><td>${z.name}</td><td class="num"><b>${z.lo}–${z.hi}</b> W</td></tr>`).join("")}</tbody></table>`
     : `<p class="muted">${T`Enter your FTP above to see the zones here.`}</p>`;
+  $("#blockBox").innerHTML = b.blocks.length ? `<table><thead><tr><th>${T`Ride`}</th><th class="num">${T`Power`}</th><th class="num">${T`Pulse`}</th><th class="num">${T`Duration`}</th></tr></thead><tbody>
+    ${b.blocks.map(x => `<tr><td><button class="act-name" onclick="openDetail(${x.id})">${fmtDate(x.date)}</button></td><td class="num"><b>${x.watts}</b> W</td><td class="num">${x.hr}</td><td class="num">${x.min} min</td></tr>`).join("")}</tbody></table>
+    <p class="muted" style="margin-top:12px">${T`The same watts with a lower pulse mean that you are fitter. Single rides differ by several beats, so your plan still goes by your FTP only.`}</p>`
+    : `<p class="muted">${T`This needs steady blocks of five minutes or more near your threshold.`}</p>`;
   bikePowerChart?.destroy();
   bikePowerChart = simpleLine("bikePowerChart", b.labels, b.power, SPORT_COLOR.bike);
 }
@@ -814,7 +829,7 @@ function renderRoad(r) {
     options: { interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { align: "start" }, tooltip: { filter: c => c.parsed.y > 0,
       callbacks: { title: c => w[c[0].dataIndex].race ? T`Race week` : T`Week from ${c[0].label}`, label: c => `${c.dataset.label}: ${num(c.parsed.y)} km${c.datasetIndex === 2 && w[c.dataIndex].plan_long ? T`, longest run ${w[c.dataIndex].plan_long} km` : ""}` } } } } });
 }
-function renderPace(e) {
+function renderPace(e, p) {
   effChart?.destroy(); effChart = null;
   $("#effChart").parentElement.classList.toggle("hidden", !e.available);
   if (!e.available) { $("#effNote").innerHTML = `<p class="muted">${T`This needs easy runs with pulse data.`}</p>`; return; }
@@ -824,7 +839,10 @@ function renderPace(e) {
   o.plugins.tooltip.callbacks = { title: c => T`Week from ${c[0].label}`, label: c => `${fmtPaceS(c.parsed.y)} /km` }; effChart.update();
   const t = e.trend, word = t && { up: T`You have become faster`, down: T`You have become slower`, flat: T`This has stayed about the same` }[t.dir];
   $("#effNote").innerHTML = `<p>${t ? T`${word}: ${t.now} /km over the last four weeks, ${t.before} /km in the eight weeks before.` : T`A trend needs a few more easy runs.`}</p>
-    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p></div></details>`;
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p>
+    <p>${T`Every four weeks the app checks whether your pulse has changed since your last strong race. If two checks in a row say the same, your running paces move by a small step. Your goal, your training days and your long run stay as they are.`}</p></div></details>
+    ${!p ? "" : p.undone ? `<div class="pulse-step"><p>${T`The change of ${fmtDate(p.day)} was taken back.`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', false)">${T`Use it after all`}</button></div>`
+      : `<div class="pulse-step">${pulseText(p)}<p class="muted">${T`Since ${fmtDate(p.day)}`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', true)">${T`Take back`}</button></div>`}`;
 }
 function renderLongRuns(l) {
   $("#longBox").innerHTML = l.available ? `<p>${T`This is how much pace you lost in the second half at the same pulse. Below ${l.steady} % counts as steady.`}</p>

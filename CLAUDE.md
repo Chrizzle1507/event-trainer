@@ -59,6 +59,10 @@ These are decisions of the maintainer. Do not change them without asking.
   only if the athlete enters it.
 - At most two hard endurance sessions a week. Rest days that were set stay free. Missed sessions are not caught up.
 - Phases follow the calendar. After a break, training starts again short and easy.
+- The pulse of easy runs moves the running paces, but only slowly (`trend.py`): one look every four weeks, two in a row
+  have to agree, small steps, always with the reason and a button to take it back. It never changes the goal pace, the
+  goal, the training days or the long run. Single runs never count. On the bike the pulse is only shown, it scatters
+  too much. Test a change of these limits on real recordings first, not only on made-up runners.
 - Sleep, resting heart rate and HRV are optional, off by default and only shown. They must not influence the plan.
 - VO₂max comes from Garmin only, no own estimate.
 - Running and triathlon matter most, pure cycling events least.

@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, suggestions
+from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, suggestions, trend
 from . import insights as training_insights
 from .i18n import tr, why
 from .resize import minutes
@@ -334,7 +334,7 @@ def bests(sport: str = "run") -> list[dict[str, Any]]:
 @app.get("/api/bike")
 @cached
 def bike() -> dict[str, Any]:
-    return analytics.bike_analysis()
+    return {**analytics.bike_analysis(), "blocks": trend.bike_blocks(analytics.estimate_ftp())}
 
 
 class FtpIn(BaseModel):
@@ -384,8 +384,21 @@ def analysis_overview() -> dict[str, Any]:
 def run_analysis() -> dict[str, Any]:
     pace = training_insights.pace_at_pulse()
     return {"vo2": training_insights.vo2_trend(), "road": training_insights.road(_race_plan()),
-            "pace": pace, "compare": training_insights.run_compare(pulse=pace.get("pulse")),
+            "pace": pace, "step": suggestions.pulse_step(), "compare": training_insights.run_compare(pulse=pace.get("pulse")),
             "long": training_insights.long_runs(), "heat": analytics.heat_impact()}
+
+
+class PulseIn(BaseModel):
+    day: dt.date
+    undo: bool | None = None   # true takes the step back, false uses it again, nothing only hides the hint
+
+
+@app.post("/api/pulse-step")
+def pulse_step(body: PulseIn) -> dict[str, Any]:
+    if body.undo is not None:
+        trend.undo(body.day.isoformat(), body.undo)
+    db.set_setting("pulse_seen", body.day.isoformat())
+    return {"ok": True}
 
 
 @app.get("/api/gear")

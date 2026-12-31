@@ -185,6 +185,7 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
         sync_gear(api)
     except Exception:  # noqa: BLE001
         pass
+    sync_curves(api)
     if nights.enabled():
         try:        # "reload an older period" reaches back two years at most: 28 days per request
             nights.load(api, None if since_last else min(days, 730) if days > 0 else 730)
@@ -243,6 +244,18 @@ def sync_gear(api: Garmin | None = None) -> int:
             uses[uuid] = [a["activityId"] for a in api.get_gear_activities(uuid) or [] if a.get("activityId")]
     db.set_gear(items, uses)
     return len(items)
+
+
+def sync_curves(api: Garmin, days: int = 365, limit: int = 20) -> int:
+    """Pulse and power curves of runs and rides, a few with every sync, newest first. trend.py reads them."""
+    since, have, done = (dt.date.today() - dt.timedelta(days=days)).isoformat(), db.series_ids(), 0
+    for a in [a for a in db.get_activities(None, since=since) if a["sport"] in ("run", "bike") and a["id"] not in have and a.get("avg_hr")][:limit]:
+        try:
+            db.set_series(a["id"], _series_from_details(api.get_activity_details(a["id"], maxchart=2000, maxpoly=1)))
+            done += 1
+        except Exception:  # noqa: BLE001 (the next sync tries again)
+            continue
+    return done
 
 
 def sync_nights() -> int:

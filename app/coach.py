@@ -19,7 +19,7 @@ import math
 import statistics
 from typing import Any, Callable
 
-from . import analytics, db, library, recovery
+from . import analytics, db, library, recovery, trend
 from .athlete import WEEK, Athlete, monday, pace_at, power, sessions
 from .i18n import tr
 from .library import Rider, Runner, Session
@@ -48,11 +48,12 @@ def predict(me: Athlete, km: float, vdot: float, longest: float, weekly: float) 
     return time * (1 + .15 * max(0.0, 1 - longest / (.8 * km)))
 
 
-def paces(me: Athlete, goal: dict[str, Any]) -> dict[str, Any]:
+def paces(me: Athlete, goal: dict[str, Any], taken: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Training paces in s/km. Race pace is the pace of your goal, but never much faster than what you can run
-    today: training at a wish makes nobody fast, it only makes them tired."""
+    today: training at a wish makes nobody fast, it only makes them tired. The pulse of the
+    last weeks moves them in small steps, see trend.py. `taken` asks what they would be with other steps."""
     fit, seen = me.fitness(), me.easy_pace()
-    v, race = fit["vdot"], (goal.get("target_km") or 10.0) if goal.get("sport") in ("run", "tri") else 10.0
+    v, race = trend.learn(fit, taken), (goal.get("target_km") or 10.0) if goal.get("sport") in ("run", "tri") else 10.0
     if fit["source"] == "race":
         easy = (pace_at(v, .72), pace_at(v, .62))
         if seen and seen > easy[1]:
@@ -62,14 +63,15 @@ def paces(me: Athlete, goal: dict[str, Any]) -> dict[str, Any]:
     else:
         easy = (pace_at(v, .72), pace_at(v, .6))
     easy = (max(easy[0], pace_at(v, .87) * 1.05), max(easy[1], pace_at(v, .87) * 1.12))      # long breaks slow the fast end first
-    can = analytics.vdot_race_time(v, race) / race
+    want = goal["goal_time_s"] / race if goal.get("goal_time_s") and goal.get("sport") == "run" else None
+    top = max(v, fit["vdot"]) if want else v                    # a higher pulse slows the training down, never the pace of your goal
+    can = analytics.vdot_race_time(top, race) / race
     if race >= 15:
         can *= analytics._durability(race, race * .7, weekly_km=race * 1.25)
     if fit["source"] != "race":
         can *= 1.03
-    want = goal["goal_time_s"] / race if goal.get("goal_time_s") and goal.get("sport") == "run" else None
     rp = want if want and want >= can * .945 else can * .965 if want else can * (1.05 if goal.get("sport") == "tri" else 1)
-    rp = max(rp, pace_at(v, .965) * (1.02 if race >= 8 else .985))
+    rp = max(rp, pace_at(top, .965) * (1.02 if race >= 8 else .985))
     if goal.get("sport") == "run":                              # a goal far below what you can do does not slow the training down
         rp = min(rp, can * 1.05, max(easy[1], can))
     return {"easy": easy, "T": pace_at(v, .87), "I": pace_at(v, .965), "RP": rp, "want": want, "can": can, "capped": bool(want and want < can * .945),
@@ -77,9 +79,9 @@ def paces(me: Athlete, goal: dict[str, Any]) -> dict[str, Any]:
             "HM": analytics.vdot_race_time(v, 21.0975) / 21.0975, "MP": analytics.vdot_race_time(v, 42.195) / 42.195}
 
 
-def old_paces(goal: dict[str, Any]) -> dict[str, Any]:
+def old_paces(goal: dict[str, Any], taken: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """The same paces in the form the rest of the app uses."""
-    p, f = paces(_me(goal), goal), analytics._fmt_pace
+    p, f = paces(_me(goal), goal, taken), analytics._fmt_pace
     e = sum(p["easy"]) / 2
     return {"interval": f(p["I"]), "tempo_lo": f(p["P10"]), "tempo_hi": f(p["T"]), "easy_lo": f(p["easy"][0]), "easy_hi": f(p["easy"][1]), "easy_min_per_km": e / 60,
             "I": f(p["I"]), "T": f(p["T"]), "MP": f(p["RP"] if (goal.get("target_km") or 0) >= 30 else p["MP"]), "E": f(e), "P10": f(p["P10"]), "P7": f((p["P5"] + p["P10"]) / 2),

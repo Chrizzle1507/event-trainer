@@ -259,6 +259,11 @@ def get_series(activity_id: int) -> dict | None:
         return json.loads(row["data"]) if row else None
 
 
+def series_ids() -> set[int]:
+    with get_conn() as conn:
+        return {r[0] for r in conn.execute("SELECT activity_id FROM series")}
+
+
 def set_series(activity_id: int, data: dict) -> None:
     with get_conn() as conn:
         conn.execute(

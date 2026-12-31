@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-from . import analytics, coach, db, focus, garmin_sync, outlook, recovery
+from . import analytics, coach, db, focus, garmin_sync, outlook, recovery, trend
 from .i18n import DAY_NAMES, apply, join, num, tr
 from .race import race_prep
 from .resize import resize
@@ -328,6 +328,22 @@ def _run_paces(goal: dict[str, Any] | None = None) -> dict[str, Any] | None:
     if not any(x["sport"] == "run" for x in coach.sessions()):
         return None
     return coach.old_paces({"sport": "run", "target_km": 10.0, "config": {}})
+
+
+def pulse_step() -> dict[str, Any] | None:
+    """The last change of the running paces that came from the pulse, with the paces before and after."""
+    goal = _goal()
+    goal = {"sport": "run", "target_km": 10.0, "config": {}} if goal.get("is_default") else _adopt(goal)
+    fit = coach._me(goal).fitness()
+    taken = trend.steps(fit["proof"]) if fit["proof"] else []
+    if not taken:
+        return None
+    last, day = taken[-1], taken[-1]["day"].isoformat()
+    now, before = coach.old_paces(goal, taken), coach.old_paces(goal, taken[:-1])
+    if last["by"] and (now["E"], now["T"]) == (before["E"], before["T"]):               # smaller than what an old race loses anyway
+        return None
+    return {"day": day, "since": fit["proof"].isoformat(), "faster": last["by"] > 0, "undone": not last["by"], "runs": last["runs"], "easy": [before["E"], now["E"]], "tempo": [before["T"], now["T"]],
+            "new": bool(last["by"]) and (db.get_setting("pulse_seen") or "") < day and (dt.date.today() - last["day"]).days < trend.BLOCK}
 
 
 SESSION_DEF = {
@@ -1196,7 +1212,7 @@ def build() -> dict[str, Any]:
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
                 _missed_hint(week, template, overrides),
                 _big_strength_hint(week, _started(goal)) if n_strength and not special else None))) or None,
-            "has_event": not goal.get("is_default"),
+            "has_event": not goal.get("is_default"), "pulse": pulse_step() if any(x["sport"] == "run" for x in coach.sessions()) else None,
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "after": recovery.week_info(monday), "next_after": recovery.week_info(monday + dt.timedelta(days=7)),
             "race_prep": race_prep(goal) if is_event and goal["days_left"] <= 14 else None}
