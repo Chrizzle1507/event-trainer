@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -46,6 +47,12 @@ class Web(Case):
         eid = self.event(42.195, 14)["id"]
         for path in ("/", "/plan", "/api/events", "/api/week-config", "/api/focus", f"/api/plan-overview/{eid}"):
             self.assertEqual(call("GET", path), 200, path)
+
+    def test_page_asks_only_for_files_that_exist(self) -> None:
+        page = main._page("en")
+        for name in re.findall(r'(?:src|href)="/static/([^"?]+)', page):
+            self.assertTrue((main.BASE / "static" / name).exists(), name)
+        self.assertEqual("local.css" in page, (main.BASE / "static" / "local.css").exists())
 
     def test_first_start_shows_no_invented_plan(self) -> None:
         with db.get_conn() as con:

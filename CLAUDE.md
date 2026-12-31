@@ -7,7 +7,9 @@ section "Project layout".
 ## This repository is public
 
 - Never commit personal data: names, email addresses, places, tokens, real activities, gear names or private photos.
-  `data/` and `static/photo-*.jpg` are ignored by git and must stay that way. Read your diff before every push.
+  `data/`, `static/photo-*.jpg` and `static/local.css` are ignored by git and must stay that way. Read your diff before every push.
+- The app shows no photos. If `static/local.css` exists, `main.py` loads it after `style.css`: changes to the look that the
+  maintainer keeps on one computer. Do not offer or document it for others.
 - Screenshots in `docs/` show invented training data only.
 - Everything here is in English: code, comments, README, commit messages. In the chat, answer in the language the
   maintainer writes in, usually German.

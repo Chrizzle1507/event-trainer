@@ -105,11 +105,9 @@ def _page(lang: str) -> str:
     head, body = html.split("<body>", 1)
     body = re.sub(r">([^<>]+)<", lambda m: m[0].replace(m[1].strip(), ui.get(m[1].strip(), m[1].strip())) if m[1].strip() else m[0], body)
     body = re.sub(r'\b(title|placeholder|aria-label)="([^"]+)"', lambda m: f'{m[1]}="{ui.get(m[2], m[2])}"', body)
-    # the author's photos are private, so most installations have none: the page is built slimmer then
-    photos = {n: (BASE / "static" / f"photo-{n}.jpg").exists() for n in ("start", "finish")}
-    if not photos["start"]:
-        body = re.sub(r'\s*<div class="today-photo">.*?</div>', "", body).replace('<div class="today"', '<div class="today slim"', 1)
-    data = json.dumps({"lang": lang, "photos": photos, "nights": nights.enabled(), "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
+    if (own := BASE / "static" / "local.css").exists():          # changes to the look on this computer only, not in git
+        head = head.replace("</head>", f'  <link rel="stylesheet" href="/static/local.css?v={own.stat().st_mtime_ns}" />\n</head>')
+    data = json.dumps({"lang": lang, "nights": nights.enabled(), "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
     return (head.replace('<html lang="en">', f'<html lang="{lang}">').replace("</head>", f"  <script>window.I18N = {data};</script>\n</head>")
             + "<body>" + body)
 

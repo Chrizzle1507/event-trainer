@@ -124,8 +124,7 @@ Install Python 3.12 or newer, then run `bash start.command` in the folder of the
 - **Stop**: close the black window (or the terminal window). The browser page alone does not run the app.
 - **Update the program**: stop it and replace the file with the new one. Your data stays.
 - **Update the folder**: download the ZIP again and unpack it into a new folder. Stop the app and copy the `data` folder
-  from the old folder into the new one, it holds your training, your plan and the Garmin sign-in. If you use your own
-  photos, copy those from `static` as well.
+  from the old folder into the new one, it holds your training, your plan and the Garmin sign-in.
 - **Remove**: delete the file or the folder, and for the program also the data folder named above.
 
 ### If it does not start
@@ -160,17 +159,6 @@ New activities are loaded with the button at the top right.
 
 Every page has its own address for bookmarks, for example <http://127.0.0.1:8771/plan>,
 `/analysis/running` or `/map`.
-
-### Your own photos
-
-The start page and the end of the plan can show a photo. This works if you run the app from the folder with Python.
-The downloaded program cannot show photos yet.
-
-1. Save your photos in the folder `static` as `photo-start.jpg` (start page) and `photo-finish.jpg` (end of the plan).
-   They have to be JPG files with exactly these names. Landscape format fits best.
-2. Reload the page with Ctrl+F5 (Mac: Cmd+Shift+R).
-
-To show no photo again, delete the two files. Photos are never uploaded, git leaves them out, too.
 
 ### Without a Garmin sign-in
 

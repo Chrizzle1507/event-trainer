@@ -107,15 +107,6 @@ $("#themeBtn").onclick = () => {
   if (activeTab === "analyse") loadAnalyse();          // charts are drawn on canvas and need the new colours
 };
 labelTheme();
-// the photo in the today card moves a little slower than the page
-function parallax() {
-  const img = $(".today-photo img"), r = $(".today").getBoundingClientRect();
-  if (!img || !r.height || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const p = Math.min(1, Math.max(0, (innerHeight - r.top) / (innerHeight + r.height)));
-  img.style.transform = `translate3d(0,${(-45 * (p - .5)).toFixed(2)}px,0)`;
-}
-addEventListener("scroll", () => requestAnimationFrame(parallax), { passive: true });
-addEventListener("resize", parallax);
 
 // ---------- tabs ----------
 // every page has its own address (the same list is in main.py): path → tab, analysis view
@@ -138,8 +129,7 @@ function openPage(path, push = true) {
     if (view !== "overview") name = v.textContent.trim();
   }
   document.title = tab === "dashboard" ? "Event TRAINer" : `${name} | Event TRAINer`;
-  if (tab === "dashboard") parallax();
-  else if (tab === "analyse") loadAnalyse();
+  if (tab === "analyse") loadAnalyse();
   else if (tab === "karte") loadMap();
   else if (tab === "events") loadEvents();
 }
@@ -204,7 +194,6 @@ function renderSuggest(s) {
   lastSuggest = s;
   renderToday(s); renderHints(s); renderWeek();
   $("#prepBox").innerHTML = racePrepHTML(s.race_prep, true);
-  parallax();
   return api("/api/home").then(renderGauges).catch(() => {});
 }
 // one ring per sport, like the rings on a watch: full circle = everything planned for the week is done
@@ -1492,7 +1481,7 @@ async function showPlan(id) {
       <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { build: ev.sport === "run" })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">${T`Save and replan`}</button><span id="evCfgMsg" class="msg inline"></span></div></details>
     <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
-      <div class="terminus${I18N.photos.finish ? "" : " slim"}">${I18N.photos.finish ? `<img src="/static/photo-finish.jpg?v=50" alt="" />` : ""}<div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>
+      <div class="terminus"><div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>
     ${stagesHTML(p.stages)}`;
   drawTrack(p.track); $("#goalFold")?.addEventListener("toggle", rideLine); rideLine();
 }
@@ -1543,7 +1532,7 @@ function renderFill(f) {
 (async function init() {
   showNightSwitch(0); api("/api/nights").then(d => showNightSwitch(d.stored)).catch(() => {});
   if (location.pathname !== "/") openPage(location.pathname, false);
-  await loadDashboard(); parallax(); await initConfigEditors();
+  await loadDashboard(); await initConfigEditors();
   // fetch the rest while nothing else is going on, then the other tabs open at once
   (window.requestIdleCallback || setTimeout)(() => { needChart().catch(() => {}); needMap().catch(() => {}); });
 })();
