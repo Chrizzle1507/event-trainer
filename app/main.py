@@ -334,7 +334,7 @@ def bests(sport: str = "run") -> list[dict[str, Any]]:
 @app.get("/api/bike")
 @cached
 def bike() -> dict[str, Any]:
-    return {**analytics.bike_analysis(), "blocks": trend.bike_blocks(analytics.estimate_ftp(rested=True))}
+    return {**analytics.bike_analysis(), "ftp_trend": training_insights.ftp_trend(), "blocks": trend.bike_blocks(analytics.estimate_ftp(rested=True))}
 
 
 class FtpIn(BaseModel):

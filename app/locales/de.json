@@ -462,7 +462,11 @@
   "{time} for {km} km does not fit your recorded runs. They point to about {best}, and your longest run of the last year has {long} km. The plan goes by the recordings, so leave this field empty. If the race is missing in the app, load the period with it in the settings first.": "{time} für {km} km passt nicht zu deinen aufgezeichneten Läufen. Sie deuten auf etwa {best}, und dein längster Lauf im letzten Jahr hatte {long} km. Der Plan richtet sich nach den Aufzeichnungen, lass das Feld also leer. Falls das Rennen in der App fehlt, lade zuerst in den Einstellungen den Zeitraum dazu.",
   "The app does not know any run of yours that makes {goal} plausible. Enter a race or a fast run from the last months, or connect Garmin first.": "Die App kennt keinen Lauf von dir, der zu {goal} passt. Trag ein Rennen oder einen schnellen Lauf aus den letzten Monaten ein oder verbinde zuerst Garmin.",
   "5 km test run": "5-km-Testlauf",
-  "5 km as fast as you can keep up evenly, on a flat route. Begin with about {p}/km and use the last kilometre to give everything. It shows how fit you are today, and your paces follow": "5 km so schnell, wie du sie gleichmäßig durchhältst, auf flacher Strecke. Beginne mit etwa {p}/km und gib auf dem letzten Kilometer alles. Das zeigt, wie fit du heute bist, und deine Tempi richten sich danach"
+  "5 km as fast as you can keep up evenly, on a flat route. Begin with about {p}/km and use the last kilometre to give everything. It shows how fit you are today, and your paces follow": "5 km so schnell, wie du sie gleichmäßig durchhältst, auf flacher Strecke. Beginne mit etwa {p}/km und gib auf dem letzten Kilometer alles. Das zeigt, wie fit du heute bist, und deine Tempi richten sich danach",
+  "Your goal of {goal} has moved further away. Right now {a} to {b} is to be expected on race day.": "Dein Ziel {goal} ist weiter weggerückt. Aktuell sind am Renntag {a} bis {b} zu erwarten.",
+  "With the form of the last weeks your goal of {goal} is no longer realistic. Right now {a} to {b} is to be expected on race day. The plan goes on and trains you at paces you can hold.": "Mit der Form der letzten Wochen ist dein Ziel {goal} nicht mehr realistisch. Aktuell sind am Renntag {a} bis {b} zu erwarten. Der Plan läuft weiter und trainiert dich in Tempi, die du halten kannst.",
+  "Your goal of {goal} has become easy for you. Right now {a} to {b} is to be expected on race day, so you could aim higher.": "Dein Ziel {goal} ist für dich leicht geworden. Aktuell sind am Renntag {a} bis {b} zu erwarten, du könntest dir mehr vornehmen.",
+  "Your goal of {goal} has come closer. Right now {a} to {b} is to be expected on race day.": "Dein Ziel {goal} ist näher gerückt. Aktuell sind am Renntag {a} bis {b} zu erwarten."
  },
  "ui": {
   " <small>of {0} km</small>": " <small>von {0} km</small>",
@@ -1007,9 +1011,30 @@
   "Your plan keeps the paces of {0}: easy {1}, tempo {2} /km.": "Dein Plan behält die Tempi vom {0}: locker {1}, Tempolauf {2} /km.",
   "Let the paces follow my form again": "Tempi wieder an meine Form anpassen",
   "Keep my paces as they are": "Tempi so festhalten",
-  "Every run counts a little: the VO₂max from Garmin, your pulse at the same pace and your training with its training effect. Heat is taken out. Up to five days without training change nothing, after that you lose about 1 % in three to four days, half of it if you ride or swim instead. Hard runs show how fast you were on that day, this curve shows what became of it.": "Jeder Lauf zählt ein wenig: der VO₂max von Garmin, dein Puls beim gleichen Tempo und dein Training mit seinem Trainingseffekt. Hitze wird herausgerechnet. Bis zu fünf Tage ohne Training ändern nichts, danach verlierst du etwa 1 % in drei bis vier Tagen, mit Radfahren oder Schwimmen die Hälfte. Harte Läufe zeigen, wie schnell du an dem Tag warst, die Kurve zeigt, was daraus geworden ist.",
+  "Every run counts a little: the VO₂max from Garmin, your pulse at the same pace and your training with its training effect. Heat is taken out. Up to five days without training change nothing. Two weeks cost about 2 %, four weeks about 7 %, half of it if you ride or swim instead. Hard runs show how fast you were on that day, this curve shows what became of it.": "Jeder Lauf zählt ein wenig: der VO₂max von Garmin, dein Puls beim gleichen Tempo und dein Training mit seinem Trainingseffekt. Hitze wird herausgerechnet. Bis zu fünf Tage ohne Training ändern nichts. Zwei Wochen kosten etwa 2 %, vier Wochen etwa 7 %, mit Radfahren oder Schwimmen die Hälfte. Harte Läufe zeigen, wie schnell du an dem Tag warst, die Kurve zeigt, was daraus geworden ist.",
   "Your plan gets new paces every Monday. Tempo runs and intervals of the weeks ahead already become faster step by step, as much as your goal needs and as is realistic. Which sessions you do and when does not depend on this curve.": "Dein Plan bekommt jeden Montag neue Tempi. Tempoläufe und Intervalle der kommenden Wochen werden schon Schritt für Schritt schneller, so weit dein Ziel es braucht und es realistisch ist. Welche Einheiten du wann machst, hängt nicht von dieser Kurve ab.",
   "Your form": "Deine Form",
-  "Pace of your tempo runs": "Tempo deiner Tempoläufe"
+  "Pace of your tempo runs": "Tempo deiner Tempoläufe",
+  "Garmin has not delivered an FTP yet. It comes after a few rides with a power meter and pulse.": "Garmin hat noch keine FTP geliefert. Sie kommt nach ein paar Fahrten mit Wattmesser und Puls.",
+  "since {0}": "seit {0}",
+  "Your own value": "Dein eigener Wert",
+  "your plan uses it": "damit rechnet dein Plan",
+  "Your own value: {0} W": "Dein eigener Wert: {0} W",
+  "You entered your own FTP, so your plan does not follow Garmin at the moment. “Garmin's value” below changes that.": "Du hast eine eigene FTP eingetragen, dein Plan folgt Garmin gerade nicht. Mit „Garmin-Wert“ weiter unten änderst du das.",
+  "Garmin sets this value after hard rides, and your plan takes it over with every sync. Because you have not ridden for a while, the plan uses {0} W for now.": "Garmin setzt den Wert nach harten Fahrten, dein Plan übernimmt ihn bei jedem Abgleich. Weil du eine Weile nicht gefahren bist, rechnet der Plan vorerst mit {0} W.",
+  "Garmin sets this value after hard rides, and your plan takes it over with every sync. After more than five days without a ride, the plan lowers the watts a little until you are back.": "Garmin setzt den Wert nach harten Fahrten, dein Plan übernimmt ihn bei jedem Abgleich. Fährst du mehr als fünf Tage nicht, senkt der Plan die Watt etwas, bis du wieder dabei bist.",
+  "What to expect on race day": "Was am Renntag zu erwarten ist",
+  "Right now {0} to {1}.": "Aktuell {0} bis {1}.",
+  "That is the same as four weeks ago.": "Das ist so wie vor vier Wochen.",
+  "That is about {0} min faster than four weeks ago.": "Das ist etwa {0} min schneller als vor vier Wochen.",
+  "That is about {0} min slower than four weeks ago.": "Das ist etwa {0} min langsamer als vor vier Wochen.",
+  "Tempo run today": "Tempolauf heute",
+  "Planned for race day": "Geplant bis zum Renntag",
+  "A goal that fits your form of today is {0}. Your goal stays as it is until you change it.": "Zu deiner Form von heute passt {0} als Ziel. Dein Ziel bleibt, wie es ist, bis du es änderst.",
+  "Your form of each week, plus what the weeks left until the race usually bring. If you improve as planned, the band stays level. If it rises, you are ahead of that, if it falls, your goal moves away. The judgement only changes when two weeks in a row say the same. Forecasts for a marathon are often off by five minutes or more.": "Deine Form jeder Woche plus das, was die Wochen bis zum Rennen üblicherweise bringen. Wirst du so fit wie geplant, bleibt das Band auf gleicher Höhe. Steigt es, bist du weiter als geplant, fällt es, rückt dein Ziel weiter weg. Das Urteil ändert sich erst, wenn zwei Wochen hintereinander dasselbe zeigen. Vorhersagen für einen Marathon liegen oft fünf Minuten oder mehr daneben.",
+  "Goal {0}": "Ziel {0}",
+  "Goal {0}: {1}, expected {2} to {3}": "Ziel {0}: {1}, erwartet {2} bis {3}",
+  "Expected on race day: {0} to {1}": "Am Renntag zu erwarten: {0} bis {1}",
+  "Show course": "Verlauf ansehen"
  }
 }

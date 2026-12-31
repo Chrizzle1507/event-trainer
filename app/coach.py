@@ -79,7 +79,7 @@ def paces(me: Athlete, goal: dict[str, Any], gain: float = 0.0, live: bool = Fal
     rp = max(rp, pace_at(v, .965) * (1.02 if race >= 8 else .985))
     if goal.get("sport") == "run":                              # a goal far below what you can do does not slow the training down
         rp = min(rp, can * 1.05, max(easy[1], can))
-    return {"easy": easy, "T": pace_at(v, .87), "I": pace_at(v, .965), "RP": rp, "want": want, "can": can, "capped": bool(want and want < can * .945),
+    return {"easy": easy, "T": pace_at(v, .87), "I": pace_at(v, .965), "RP": rp, "want": want, "can": can, "capped": bool(want and want < can * .945 and rp - want >= 1.5),
             "vdot": v, "source": fit["source"], "loss": fit["loss"], "P10": analytics.vdot_race_time(v, 10) / 10, "P5": analytics.vdot_race_time(v, 5) / 5,
             "HM": analytics.vdot_race_time(v, 21.0975) / 21.0975, "MP": analytics.vdot_race_time(v, 42.195) / 42.195}
 
@@ -671,10 +671,12 @@ class _Season:
             return [plan[i % 2]]
         table = {
             5: {"Base": (H, T), "Build": (V, T, V, R), "Peak": (R, V)},
-            10: {"Base": (T, H), "Build": (T, V, T, R), "Peak": (R, T)},
+            10: {"Base": (T, H), "Build": (T, V, R), "Peak": (R, T)},
             21: {"Base": (T, H), "Build": (T, V, R), "Peak": (R, T)},
             42: {"Base": (T, H), "Build": (T, R, V), "Peak": (R, T)}}[5 if km < 8 else 10 if km < 15 else 21 if km < 30 else 42][phase]
         first = table[i % len(table)]
+        if km < 15:                                                 # count without the easier weeks, otherwise race pace always lands in one of them
+            first = T if c["rec"] else table[sum(1 for k in range(i) if not self.easier(k) and self.phase(k) == phase) % len(table)]
         out = [first]
         if count > 1:
             out.append(V if first is not V and phase != "Peak" else T if first is not T else V)

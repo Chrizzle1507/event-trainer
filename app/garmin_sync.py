@@ -175,6 +175,7 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
         val = (ftp or {}).get("functionalThresholdPower")
         if val:
             db.set_setting("garmin_ftp", int(val))
+            sync_ftp(api, int(val))
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -196,6 +197,23 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
     runs = sum(1 for r in rows if r["sport"] == "run")
     bikes = sum(1 for r in rows if r["sport"] == "bike")
     return {"status": "ok", "fetched": n, "runs": runs, "bikes": bikes, **span}
+
+
+def sync_ftp(api: Garmin, now: int) -> None:
+    """Every FTP Garmin has set for cycling. The first call loads the whole history, later ones only the last weeks."""
+    today, have = dt.date.today(), db.get_ftp()
+    first = have[-1][0] if have else min((a["start_time"][:10] for a in db.get_activities("bike") if a.get("start_time")), default=today.isoformat())
+    start, rows = dt.date.fromisoformat(first) - dt.timedelta(days=21 if have else 0), []
+    while start <= today:
+        end = min(today, start + dt.timedelta(days=360))
+        for x in api.connectapi(f"{api.garmin_connect_biometric_stats_url}/functionalThresholdPower/range/{start}/{end}"
+                                "?sport=CYCLING&aggregation=daily&aggregationStrategy=LATEST") or []:
+            if x.get("from") and x.get("value"):
+                rows.append((x["from"][:10], round(x["value"])))
+        start = end + dt.timedelta(days=1)
+    if (rows or have or [(None, None)])[-1][1] != now:
+        rows.append((today.isoformat(), now))
+    db.set_ftp(rows)
 
 
 def sync_vo2max(api: Garmin | None = None) -> int:

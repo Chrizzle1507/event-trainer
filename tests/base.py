@@ -37,6 +37,7 @@ class Case(unittest.TestCase):
     def setUp(self) -> None:
         db.split_cache.clear()                  # every runner uses the same numbers for the activities
         db.stretch_cache.clear()
+        db.steady_cache.clear()
         with db.get_conn() as con:
             for table in ("activities", "events", "plan_overrides", "plan_second", "settings", "series"):
                 con.execute(f"DELETE FROM {table}")

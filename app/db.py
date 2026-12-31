@@ -105,6 +105,8 @@ def init_db() -> None:
         # Garmin's VO2max with one decimal; the activities only carry the rounded number
         conn.execute("""CREATE TABLE IF NOT EXISTS vo2max (
             date TEXT, sport TEXT, value REAL, PRIMARY KEY (date, sport))""")
+        # every FTP that Garmin has set for cycling
+        conn.execute("CREATE TABLE IF NOT EXISTS ftp (date TEXT PRIMARY KEY, watts INTEGER)")
         # one row per night with the watch on, only filled when that is switched on (nights.py)
         conn.execute("""CREATE TABLE IF NOT EXISTS nights (
             date TEXT PRIMARY KEY, sleep INTEGER, pulse REAL, hrv REAL)""")
@@ -250,6 +252,7 @@ def route_count() -> int:
 
 # best splits per activity (filled by analytics.best_efforts), dropped when a series changes
 split_cache: dict[int, dict[str, float]] = {}
+steady_cache: dict[int, tuple[float, float] | None] = {}     # activity → (speed, pulse), see trend.runs
 stretch_cache: dict[tuple[int, int], float] = {}      # (activity, pace) → km, see insights.at_pace
 
 
@@ -272,6 +275,7 @@ def set_series(activity_id: int, data: dict) -> None:
             (activity_id, json.dumps(data)),
         )
     split_cache.pop(activity_id, None)
+    steady_cache.pop(activity_id, None)
     for k in [k for k in stretch_cache if k[0] == activity_id]:
         del stretch_cache[k]
 
@@ -315,6 +319,16 @@ def get_vo2max(sport: str = "run") -> list[tuple[str, float]]:
     with get_conn() as conn:
         return [(r["date"], r["value"]) for r in
                 conn.execute("SELECT date, value FROM vo2max WHERE sport=? ORDER BY date", (sport,))]
+
+
+def set_ftp(rows: list[tuple[str, int]]) -> None:
+    with get_conn() as conn:
+        conn.executemany("INSERT INTO ftp (date, watts) VALUES (?,?) ON CONFLICT(date) DO UPDATE SET watts=excluded.watts", rows)
+
+
+def get_ftp() -> list[tuple[str, int]]:
+    with get_conn() as conn:
+        return [(r["date"], r["watts"]) for r in conn.execute("SELECT date, watts FROM ftp ORDER BY date")]
 
 
 # ---------- nights: minutes of sleep, resting heart rate, HRV in ms ----------

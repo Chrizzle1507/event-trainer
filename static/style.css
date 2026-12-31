@@ -490,5 +490,6 @@ button.row { cursor: pointer; } button.row:hover { background: var(--fill); } bu
   .brand { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin .ic { animation-duration: 3s; } button, .fold > summary::after { transition: none; } }
-.pace-line .act-name { display: inline; text-decoration: underline; text-underline-offset: 3px; }
+.pace-line .act-name, .track-line .act-name { display: inline; text-decoration: underline; text-underline-offset: 3px; }
 #formBox > button { margin-block: 14px; } .pace-held { margin-top: 14px; }
+.track p { margin: 10px 0; } .track h4 { margin-top: 18px; } .track .explain { margin: 14px 0 0; }

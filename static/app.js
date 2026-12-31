@@ -306,7 +306,7 @@ function renderForm(f) {
     ${facts.length ? `<h4>${T`What your data show, last four weeks`}</h4><table><tbody>${facts.map(([a, b]) => `<tr><td>${a}</td><td class="num">${b}</td></tr>`).join("")}</tbody></table>` : ""}
     ${f.held ? `<p class="pace-held">${T`Your plan keeps the paces of ${fmtDate(f.held)}: easy ${f.used.easy}, tempo ${f.used.tempo} /km.`}</p>` : ""}
     <button class="ghost sm" onclick="holdPaces(${!f.held})">${f.held ? T`Let the paces follow my form again` : T`Keep my paces as they are`}</button>
-    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Every run counts a little: the VO₂max from Garmin, your pulse at the same pace and your training with its training effect. Heat is taken out. Up to five days without training change nothing, after that you lose about 1 % in three to four days, half of it if you ride or swim instead. Hard runs show how fast you were on that day, this curve shows what became of it.`}</p><p>${T`Your plan gets new paces every Monday. Tempo runs and intervals of the weeks ahead already become faster step by step, as much as your goal needs and as is realistic. Which sessions you do and when does not depend on this curve.`}</p></div></details>`;
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Every run counts a little: the VO₂max from Garmin, your pulse at the same pace and your training with its training effect. Heat is taken out. Up to five days without training change nothing. Two weeks cost about 2 %, four weeks about 7 %, half of it if you ride or swim instead. Hard runs show how fast you were on that day, this curve shows what became of it.`}</p><p>${T`Your plan gets new paces every Monday. Tempo runs and intervals of the weeks ahead already become faster step by step, as much as your goal needs and as is realistic. Which sessions you do and when does not depend on this curve.`}</p></div></details>`;
   if (f.values?.length > 4) {
     tempoChart = simpleLine("tempoChart", f.labels.map(fmtDateShort), f.values, SPORT_COLOR.run);
     const o = tempoChart.options; o.scales.y.reverse = true; o.scales.y.ticks.callback = v => fmtPaceS(v); o.scales.y.ticks.stepSize = 5;
@@ -339,7 +339,7 @@ function renderWeek() {
   const days = cur ? s.week : s.next_week, ph = cur ? s.phase : s.next_phase, after = cur ? s.after : s.next_after, monday = days[0].date;
   const item = (icon, title, text, fn) => `<button onclick="this.closest('details').open=false; ${fn}">${ic(icon)}<span>${title}<small>${text}</small></span></button>`;
   $("#weekBox").innerHTML = `<div class="sec-head">
-      <div><h2>${cur ? T`This week` : T`Next week`}</h2>${phaseLine(ph, after)}${cur ? paceLine(s.form) : ""}</div>
+      <div><h2>${cur ? T`This week` : T`Next week`}</h2>${phaseLine(ph, after)}${cur ? paceLine(s.form) + trackLine(s.track) : ""}</div>
       <div class="controls">
         ${s.next_week ? `<div class="seg"><button class="${cur ? "active" : ""}" onclick="setWeek('this')">${T`This`}</button><button class="${cur ? "" : "active"}" onclick="setWeek('next')">${T`Next`}</button></div>` : ""}
         <details class="menu"><summary>${T`Change week`}</summary><div class="menu-pop">
@@ -648,6 +648,7 @@ function renderCurve(c) {
 function renderBike(b) {
   $("#ftpInput").value = b.ftp || "";
   const st = b.stats;
+  renderFtp(b.ftp_trend);
   $("#bikeStats").innerHTML = [
     stat("FTP", `${b.ftp || "–"} <small>W</small>`, T`Threshold power`),
     stat(T`Total`, `${st.km} <small>km</small>`, T`${st.count} rides, ${st.hours} h`),
@@ -738,6 +739,15 @@ function renderFormChart(f) {
     options: { interaction: { intersect: false, mode: "index" }, plugins: { legend: { align: "start" }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${num(c.parsed.y)}` } } }, scales: sc3 } });
   $("#formLegend").innerHTML = FORM_EXPLAIN;
 }
+// an axis with real days and a label at the first of a month
+function monthAxis(from, today) {
+  const span = today - from, step = span < 250 ? 1 : span < 500 ? 2 : span < 1100 ? 4 : 12;
+  return { type: "linear", min: from, max: today + 2, grid: { display: false }, border: NOBORDER, ticks: { ...AX, maxRotation: 0, autoSkip: false, callback: n => { const d = dayIso(n); return `${d.slice(5, 7)}/${d.slice(2, 4)}`; } },
+    afterBuildTicks: ax => { const t = [], d = new Date(dayIso(from) + "T00:00Z"); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1); while (d.getUTCMonth() % step) d.setUTCMonth(d.getUTCMonth() + 1);
+      for (; dayNo(d.toISOString().slice(0, 10)) <= today; d.setUTCMonth(d.getUTCMonth() + step)) t.push({ value: dayNo(d.toISOString().slice(0, 10)) }); ax.ticks = t; } };
+}
+const areaFill = col => ({ chart: { ctx, chartArea: a } }) => { if (!a) return "transparent"; const h = ctx.createLinearGradient(0, a.top, 0, a.bottom); h.addColorStop(0, col + "40"); h.addColorStop(1, col + "00"); return h; };
+const vo2Stat = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
 let vo2Chart, vo2Data, vo2Months = 12;
 segInit("#vo2Range", "m", m => { vo2Months = +m; renderVo2(vo2Data); });
 const dayNo = iso => Math.round(Date.parse(iso + "T00:00Z") / 864e5), dayIso = n => new Date(n * 864e5).toISOString().slice(0, 10);
@@ -755,21 +765,72 @@ function renderVo2(v) {
   const today = dayNo(new Date().toISOString().slice(0, 10)), g = v.goal, one = x => num(x.toFixed(1));
   let from = vo2Months ? today - Math.round(vo2Months * 30.44) : dayNo(v.points[0][0]);
   const pts = v.points.map(([d, y]) => ({ x: dayNo(d), y })).filter(p => p.x >= from);
-  const st = (k, val, sub) => `<div><span class="muted">${k}</span><b>${val}</b><span class="muted">${sub}</span></div>`;
+  const st = vo2Stat;
   $("#vo2Stats").innerHTML = st(T`Now`, one(v.now), fmtDate(v.date)) + st(T`Highest value in 12 months`, one(v.best.value), fmtDate(v.best.date))
     + (v.year_ago ? st(T`A year ago`, one(v.year_ago), T`today ${signed(+(v.now - v.year_ago).toFixed(1))}`) : "") + (g ? st(T`Needed for ${g.time}`, one(g.needs), v.now >= g.needs ? T`reached` : T`${one(g.needs - v.now)} to go`) : "");
   const col = SPORT_COLOR.run, sc = lineScales(), ys = pts.map(p => p.y).concat(g ? [g.needs] : []);
   Object.assign(sc.y, { min: 2 * Math.floor((Math.min(...ys) - .5) / 2), max: 2 * Math.ceil((Math.max(...ys) + .5) / 2) }); sc.y.ticks = { ...AX, stepSize: 2, precision: 0 };
-  const span = today - from, step = span < 250 ? 1 : span < 500 ? 2 : span < 1100 ? 4 : 12;
-  sc.x = { type: "linear", min: from, max: today + 2, grid: { display: false }, border: NOBORDER, ticks: { ...AX, maxRotation: 0, autoSkip: false, callback: n => { const d = dayIso(n); return `${d.slice(5, 7)}/${d.slice(2, 4)}`; } },
-    afterBuildTicks: ax => { const t = [], d = new Date(dayIso(from) + "T00:00Z"); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1); while (d.getUTCMonth() % step) d.setUTCMonth(d.getUTCMonth() + 1);
-      for (; dayNo(d.toISOString().slice(0, 10)) <= today; d.setUTCMonth(d.getUTCMonth() + step)) t.push({ value: dayNo(d.toISOString().slice(0, 10)) }); ax.ticks = t; } };
-  const fill = ({ chart: { ctx, chartArea: a } }) => { if (!a) return "transparent"; const h = ctx.createLinearGradient(0, a.top, 0, a.bottom); h.addColorStop(0, col + "40"); h.addColorStop(1, col + "00"); return h; };
+  sc.x = monthAxis(from, today);
   vo2Chart = new Chart($("#vo2Chart"), { type: "line", plugins: [goalLine],
-    data: { datasets: [{ data: pts, borderColor: col, backgroundColor: fill, fill: "start", borderWidth: 2.5, cubicInterpolationMode: "monotone", pointRadius: pts.length > 160 ? 0 : 3, pointHoverRadius: 6, pointBackgroundColor: col }] },
+    data: { datasets: [{ data: pts, borderColor: col, backgroundColor: areaFill(col), fill: "start", borderWidth: 2.5, cubicInterpolationMode: "monotone", pointRadius: pts.length > 160 ? 0 : 3, pointHoverRadius: 6, pointBackgroundColor: col }] },
     options: { interaction: { intersect: false, mode: "nearest", axis: "x" }, scales: sc, plugins: { legend: { display: false }, goalLine: g ? { value: g.needs, text: T`${one(g.needs)} for ${g.time}` } : {},
       tooltip: { displayColors: false, callbacks: { title: c => fmtDate(dayIso(c[0].parsed.x)), label: c => `VO₂max ${one(c.parsed.y)}` } } } } });
   $("#vo2Note").innerHTML = `<p class="muted">${T`All values come straight from Garmin.`}</p>`;
+}
+let ftpChart, ftpData, ftpMonths = 12;
+segInit("#ftpRange", "m", m => { ftpMonths = +m; renderFtp(ftpData); });
+function renderFtp(f) {
+  ftpData = f; ftpChart?.destroy(); ftpChart = null;
+  $("#ftpChart").parentElement.classList.toggle("hidden", !f.available); $("#ftpRange").classList.toggle("hidden", !f.available);
+  if (!f.available) { $("#ftpStats").innerHTML = ""; $("#ftpNote").innerHTML = `<p class="muted">${T`Garmin has not delivered an FTP yet. It comes after a few rides with a power meter and pulse.`}</p>`; return; }
+  const today = dayNo(new Date().toISOString().slice(0, 10)), all = f.points.map(([d, y]) => ({ x: dayNo(d), y })), W = v => `${v} <small>W</small>`;
+  const from = ftpMonths ? today - Math.round(ftpMonths * 30.44) : all[0].x, before = all.filter(p => p.x < from).at(-1);
+  // a value holds until Garmin sets the next one
+  const pts = [...(before ? [{ x: from, y: before.y, held: true }] : []), ...all.filter(p => p.x >= from), { x: today, y: all.at(-1).y, held: true }];
+  $("#ftpStats").innerHTML = vo2Stat(T`Now`, W(f.now), T`since ${fmtDate(f.date)}`) + vo2Stat(T`Highest value in 12 months`, W(f.best.value), fmtDate(f.best.date))
+    + (f.year_ago ? vo2Stat(T`A year ago`, W(f.year_ago), T`today ${signed(f.now - f.year_ago)}`) : "") + (f.own ? vo2Stat(T`Your own value`, W(f.own), T`your plan uses it`) : "");
+  const col = SPORT_COLOR.bike, sc = lineScales(), ys = pts.map(p => p.y).concat(f.own || []);
+  Object.assign(sc.y, { min: 10 * Math.floor((Math.min(...ys) - 3) / 10), max: 10 * Math.ceil((Math.max(...ys) + 3) / 10) }); sc.y.ticks = { ...AX, stepSize: 10, precision: 0 };
+  sc.x = monthAxis(from, today);
+  ftpChart = new Chart($("#ftpChart"), { type: "line", plugins: [goalLine],
+    data: { datasets: [{ data: pts, stepped: true, borderColor: col, backgroundColor: areaFill(col), fill: "start", borderWidth: 2.5, pointRadius: pts.map(p => p.held ? 0 : 4), pointHoverRadius: 6, pointBackgroundColor: col }] },
+    options: { interaction: { intersect: false, mode: "nearest", axis: "x" }, scales: sc, plugins: { legend: { display: false }, goalLine: f.own ? { value: f.own, text: T`Your own value: ${f.own} W` } : {},
+      tooltip: { displayColors: false, callbacks: { title: c => fmtDate(dayIso(c[0].parsed.x)), label: c => `FTP ${c.parsed.y} W` } } } } });
+  $("#ftpNote").innerHTML = `<p class="muted">${f.own ? T`You entered your own FTP, so your plan does not follow Garmin at the moment. “Garmin's value” below changes that.`
+    : f.plan && f.plan < f.now ? T`Garmin sets this value after hard rides, and your plan takes it over with every sync. Because you have not ridden for a while, the plan uses ${f.plan} W for now.`
+    : T`Garmin sets this value after hard rides, and your plan takes it over with every sync. After more than five days without a ride, the plan lowers the watts a little until you are back.`}</p>`;
+}
+// ---------- the goal over time ----------
+let trackChart;
+function trackHTML(t) {
+  if (!t?.line) return "";
+  const min = t.faster_s === null ? 0 : Math.round(Math.abs(t.faster_s) / 60);
+  return `<div class="track"><h4>${T`What to expect on race day`}</h4><div class="chart-box"><canvas id="trackChart"></canvas></div>
+    <p>${T`Right now ${t.now[0]} to ${t.now[1]}.`} ${t.then ? min < 1 ? T`That is the same as four weeks ago.` : t.faster_s > 0 ? T`That is about ${min} min faster than four weeks ago.` : T`That is about ${min} min slower than four weeks ago.` : ""}</p>
+    ${t.tempo ? `<table><tbody><tr><td>${T`Tempo run today`}</td><td class="num"><b>${t.tempo.now}</b> /km</td></tr><tr><td>${T`Planned for race day`}</td><td class="num"><b>${t.tempo.plan}</b> /km</td></tr>
+      <tr><td>${T`Needed for ${fmtHMS(t.goal)}`}</td><td class="num"><b>${t.tempo.needs}</b> /km</td></tr></tbody></table>` : ""}
+    ${t.easier ? `<p>${T`A goal that fits your form of today is ${t.easier}. Your goal stays as it is until you change it.`}</p>` : ""}
+    <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Your form of each week, plus what the weeks left until the race usually bring. If you improve as planned, the band stays level. If it rises, you are ahead of that, if it falls, your goal moves away. The judgement only changes when two weeks in a row say the same. Forecasts for a marathon are often off by five minutes or more.`}</p></div></details></div>`;
+}
+async function drawTrack(t) {
+  if (!t?.line) return;
+  try { await needChart(); } catch { return; }
+  trackChart?.destroy(); trackChart = null;
+  if (!$("#trackChart")) return;
+  const col = SPORT_COLOR.run, sc = lineScales(), ys = t.line.flatMap(x => [x.fast, x.slow]).concat(t.goal || []), long = Math.max(...ys) > 5400, step = long ? 300 : 60;
+  const say = s => long ? `${~~(s / 3600)}:${pad(Math.round(s % 3600 / 60) % 60)}` : `${~~(s / 60)}:${pad(Math.round(s % 60))}`;
+  Object.assign(sc.y, { reverse: true, min: step * Math.floor(Math.min(...ys) / step - .3), max: step * Math.ceil(Math.max(...ys) / step + .3) }); sc.y.ticks = { ...AX, autoSkip: false, callback: say };
+  sc.y.afterBuildTicks = ax => { const gap = step * Math.ceil((ax.max - ax.min) / step / 6); ax.ticks = []; for (let v = ax.min; v <= ax.max; v += gap) ax.ticks.push({ value: v }); };
+  const ds = k => ({ data: t.line.map(x => x[k]), borderColor: col, borderWidth: 2, tension: .25, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: col });
+  trackChart = new Chart($("#trackChart"), { type: "line", plugins: [goalLine], data: { labels: t.line.map(x => fmtDateShort(x.day)), datasets: [ds("fast"), { ...ds("slow"), fill: "-1", backgroundColor: col + "26" }] },
+    options: { interaction: { intersect: false, mode: "index" }, scales: sc, plugins: { legend: { display: false }, goalLine: t.goal ? { value: t.goal, text: T`Goal ${fmtHMS(t.goal)}` } : {},
+      tooltip: { displayColors: false, filter: c => !c.datasetIndex, callbacks: { title: c => T`Week from ${c[0].label}`, label: c => T`${say(t.line[c.dataIndex].fast)} to ${say(t.line[c.dataIndex].slow)}` } } } } });
+}
+const trackLine = t => !t ? "" : `<p class="muted week-sub track-line">${t.verdict ? T`Goal ${fmtHMS(t.goal)}: ${t.verdict}, expected ${t.now[0]} to ${t.now[1]}` : T`Expected on race day: ${t.now[0]} to ${t.now[1]}`}. <button class="act-name" onclick="openTrack()">${T`Show course`}</button></p>`;
+async function openTrack() {
+  openPage("/plan");
+  for (let i = 0; i < 60 && !$("#goalFold"); i++) await new Promise(r => setTimeout(r, 100));
+  const d = $("#goalFold"); if (d) { d.open = true; d.scrollIntoView({ block: "start", behavior: "smooth" }); }
 }
 // ---------- recovery data (optional, switched on in the settings) ----------
 let nightData, nightMonths = 3, nightCharts = [];
@@ -1420,7 +1481,7 @@ async function showPlan(id) {
   view.innerHTML = `<div class="plan-top">
       <div><h1>${esc(ev.name)}</h1><p class="meta">${fmtDate(ev.date)}, ${ev.sport === "run" ? distName(ev.target_distance_km) : `${SPORT_LABEL[ev.sport]}, ${num(ev.target_distance_km)} km`}${ev.goal_time_s ? T`, goal ${fmtHMS(ev.goal_time_s)}` : ""}</p></div>
       ${days > 0 ? `<div class="plan-days"><b>${days}</b><span>${T`days to go`}</span></div>` : ""}</div>
-    ${rec ? `<details class="fold"><summary><span>${T`Goal: `}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul></details>` : ""}
+    ${rec ? `<details class="fold" id="goalFold"><summary><span>${T`Goal: `}<span class="verdict ${rec.level}">${rec.verdict}</span></span></summary><ul class="plain-list">${rec.reasons.map(x => `<li>${x}</li>`).join("")}</ul>${trackHTML(p.track)}</details>` : ""}
     ${checksHTML(p.checks, ev.id)}
     ${racePrepHTML(p.race_prep, false)}
     <details class="fold"><summary>${T`Set up your training week`}</summary>
@@ -1429,7 +1490,7 @@ async function showPlan(id) {
     <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
       <div class="terminus${I18N.photos.finish ? "" : " slim"}">${I18N.photos.finish ? `<img src="/static/photo-finish.jpg?v=50" alt="" />` : ""}<div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>
     ${stagesHTML(p.stages)}`;
-  rideLine();
+  drawTrack(p.track); $("#goalFold")?.addEventListener("toggle", rideLine); rideLine();
 }
 function toggleStop(btn) {
   const stop = btn.parentElement, open = stop.classList.toggle("open");

@@ -3,10 +3,11 @@ import datetime as dt
 import itertools
 import json
 import unittest
+from unittest import mock
 
 from tests.base import Case, Day, config, real_date
 
-from app import main, athlete, coach, db, garmin_sync, i18n, outlook, recovery, suggestions, trend
+from app import main, athlete, coach, db, garmin_sync, i18n, insights, outlook, recovery, suggestions, trend
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -480,10 +481,10 @@ class Form(Case):
         self.assertLess(tempo[2], tempo[1] * .96)
 
     def test_days_off(self) -> None:
-        """Nothing for five days, about 3 % after two weeks, 7 % after four, half with cycling. Then it comes back."""
+        """Nothing for five days, about 2 % after two weeks, 7 % after four, half with cycling. Then it comes back."""
         ev = self.runner(140)
         last = max(s["day"] for s in athlete.sessions())
-        for days, low, high in ((3, 0, 0), (5, 0, 0), (7, .003, .01), (14, .02, .035), (28, .055, .08), (90, .2, .2)):
+        for days, low, high in ((3, 0, 0), (5, 0, 0), (7, .001, .004), (14, .018, .03), (28, .06, .08), (90, .2, .2)):
             self.day(last + dt.timedelta(days=days))
             with self.subTest(days=days):
                 self.assertGreaterEqual(trend.lost("run"), low)
@@ -495,7 +496,7 @@ class Form(Case):
         self.assertGreater(slow, full * 1.015)
         self.assertTrue(suggestions.build()["form"]["off"])
         self.activity(*[(last + dt.timedelta(days=k), "bike", 30, 60) for k in range(2, 14, 3)])
-        self.assertAlmostEqual(trend.lost("run"), .0135, delta=.002)
+        self.assertAlmostEqual(trend.lost("run"), .0105, delta=.002)
         self.activity(*[(last + dt.timedelta(days=k), "run", 9, 9 * 5.6) for k in range(15, 36, 2)])
         self.day(last + dt.timedelta(days=36))
         self.assertEqual(trend.lost("run"), 0)
@@ -529,6 +530,83 @@ class Form(Case):
         weeks = coach.season(ev)["weeks"]
         self.assertLessEqual(self.paces(ev, gain=gains[-1])["T"], self.paces(ev)["T"])
         self.assertTrue(weeks)
+
+    def test_short_gaps_do_not_shake_the_paces(self) -> None:
+        """Eight days between two runs are nothing special. Paces that go up and down every week help nobody."""
+        ev, seen = self.runner(140), []
+        self.day(real_date(2027, 3, 1))
+        for w in range(12):
+            monday = real_date(2027, 3, 1) + dt.timedelta(weeks=w)
+            days = (1, 3, 5) if w % 3 else (5,)
+            db.upsert_activities([{**self._row(monday + dt.timedelta(days=d), "run", 9, 9 * 5.6), "avg_hr": 140 + (3 if w % 2 else -3)} for d in days])
+            self.day(monday + dt.timedelta(days=7))
+            seen.append(self.paces(ev)["T"])
+        steps = [abs(b / a - 1) for a, b in zip(seen, seen[1:])]
+        self.assertLess(max(steps), .015)
+        self.assertLess(sum(steps), .05)
+
+    def test_goal_gets_closer_or_moves_away(self) -> None:
+        found = {}
+        for pulse in (126, 140, 158):
+            self.setUp()
+            ev = self.runner(pulse)
+            goal = suggestions.draft_goal(ev)
+            t = outlook.track(coach.season(goal))
+            found[pulse] = t
+            self.assertEqual(len(t["line"]), 13)
+            self.assertTrue(all(x["fast"] <= x["slow"] for x in t["line"]))
+            self.assertEqual(suggestions.build()["track"]["level"], t["level"])
+        order = ["risk", "tight", "ok", "easy"]
+        self.assertGreater(order.index(found[126]["level"]), order.index(found[158]["level"]))
+        self.assertGreater(found[126]["line"][0]["slow"] - found[126]["line"][-1]["slow"], found[158]["line"][0]["slow"] - found[158]["line"][-1]["slow"])
+
+    def test_one_week_never_changes_the_judgement(self) -> None:
+        ev = self.runner(140)
+        goal = suggestions.draft_goal(ev)
+        plan = coach.season(goal)
+        real = outlook._level
+        for flip, expect in (((12,), "ok"), ((11, 12), "risk"), ((5,), "ok")):
+            calls = iter(range(100))
+            with mock.patch.object(outlook, "_level", lambda *a: "risk" if next(calls) in flip else "ok"):
+                self.assertEqual(outlook.track(plan)["level"], expect, flip)
+        self.assertIs(outlook._level, real)
+        with mock.patch.object(outlook, "_level", lambda *a, c=iter(range(100)): "risk" if next(c) > 9 else "tight"):
+            t = outlook.track(plan)
+        self.assertEqual((t["changed"], t["level"]), ("tight", "risk"))
+        self.assertIn("no longer realistic", str(outlook.news(goal, t)))
+
+    def test_race_pace_is_not_only_trained_in_easy_weeks(self) -> None:
+        self.train(16)
+        for km, goal in ((5, 1500), (10, 3100), (21.0975, 6900), (42.195, 14800)):
+            ev = self.event(km, 16, goal=goal)
+            weeks = suggestions.plan_overview(ev["id"])["weeks"]
+            full = sum(1 for w in weeks if not w["recovery"] and not w["is_race_week"] and any("ace pace" in x["title"] for x in w["sessions_list"]))
+            self.assertGreaterEqual(full, 2, km)
+            db.delete_event(ev["id"])
+
+    def test_ftp_history(self) -> None:
+        class Api:
+            garmin_connect_biometric_stats_url = "/x"
+            asked: list = []
+
+            def connectapi(self, url: str) -> list:
+                self.asked.append(url)
+                return [{"from": "2027-01-10", "value": 210.0}, {"from": "2027-02-20", "value": 221.0}]
+        with db.get_conn() as con:
+            con.execute("DELETE FROM ftp")
+        self.assertFalse(insights.ftp_trend()["available"])
+        self.activity(*[(Day.now - dt.timedelta(days=k), "bike", 30, 60) for k in (500, 14, 10, 6, 2)])
+        garmin_sync.sync_ftp(Api(), 224)
+        self.assertEqual(len(Api.asked), 2)                         # more than a year, one request for each
+        self.assertEqual(db.get_ftp(), [("2027-01-10", 210), ("2027-02-20", 221), (Day.now.isoformat(), 224)])
+        garmin_sync.sync_ftp(Api(), 224)
+        self.assertEqual(len(Api.asked), 3)
+        self.assertEqual(len(db.get_ftp()), 3)
+        db.set_setting("garmin_ftp", 224)
+        f = insights.ftp_trend()
+        self.assertEqual((f["now"], f["best"]["value"], f["own"], f["plan"]), (224, 224, None, athlete.power()[0]))
+        with db.get_conn() as con:
+            con.execute("DELETE FROM ftp")
 
     def test_a_test_run_now_and_then(self) -> None:
         self.train(16)

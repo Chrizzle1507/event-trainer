@@ -24,6 +24,9 @@ The interface speaks English and German (switch it in the settings).
   training with its training effect and days without training go into one curve. The plan gets new paces every Monday.
   Up to five days off change nothing, after that they drop and come back when you train again. It works without a
   race, too. You see why a pace changed and can keep your paces as they are
+- **Tells you how your goal is doing**: week by week you see which time is to be expected on race day, next to your goal,
+  and which tempo it takes. The judgement only changes when two weeks in a row say the same
+- **FTP over time**: every value Garmin has set, and what your plan uses
 - **Planned towards the race**: tempo runs and intervals of the coming weeks get faster step by step, as much as your
   goal needs and as is realistic. A 5 km test run now and then shows where you stand
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder

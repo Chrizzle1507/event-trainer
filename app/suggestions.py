@@ -305,7 +305,7 @@ def plan_overview(event_id: int | None = None, draft: dict[str, Any] | None = No
     verdict = outlook.verdict(plan)
     return {"event": {**ev, "config": goal["config"]}, "weeks_total": plan["weeks_total"], "weeks": weeks, "recommendation": verdict,
             "offers": outlook.offers(goal) if draft and verdict["refused"] else [],
-            "race_prep": race_prep(goal), "stages": recovery.stages(ev), "checks": outlook.notes(plan, weeks)}
+            "track": outlook.track(plan), "race_prep": race_prep(goal), "stages": recovery.stages(ev), "checks": outlook.notes(plan, weeks)}
 
 
 def _race_detail(day: str, goal: dict[str, Any]) -> dict[str, Any]:
@@ -1224,6 +1224,9 @@ def build() -> dict[str, Any]:
     race_week = any(r[0] == "race" for r in rows.values())
     template = {**template, **{wd: r for wd, r in rows.items() if race_week or wd in special}}
     warnings = _week_warnings(week, template, goal)
+    goal_now = outlook.track(coach.season(goal)) if is_event else None
+    if word := outlook.news(goal, goal_now):
+        warnings.append(word)
     # fill bars from the ACTUAL week sessions (guaranteed consistent with the cards)
     fill = _fill_from_week(week, _fill_goal_sports(goal) if is_event else
                            [s for s in ("run", "bike") if (cfg.get("sessions") or {}).get(s)])
@@ -1231,7 +1234,7 @@ def build() -> dict[str, Any]:
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
                 _missed_hint(week, template, overrides),
                 _big_strength_hint(week, _started(goal)) if n_strength and not special else None))) or None,
-            "has_event": not goal.get("is_default"), "form": form(),
+            "has_event": not goal.get("is_default"), "form": form(), "track": goal_now and {k: v for k, v in goal_now.items() if k != "line"},
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "after": recovery.week_info(monday), "next_after": recovery.week_info(monday + dt.timedelta(days=7)),
             "race_prep": race_prep(goal) if is_event and goal["days_left"] <= 14 else None}

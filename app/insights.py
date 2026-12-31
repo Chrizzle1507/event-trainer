@@ -9,6 +9,7 @@ import statistics as st
 from typing import Any
 
 from . import analytics, db
+from .athlete import power
 from .i18n import num, tr
 
 POWER_DURATIONS = [(5, "5 s"), (60, "1 min"), (300, "5 min"), (1200, "20 min"), (3600, "60 min")]
@@ -196,6 +197,18 @@ def vo2_trend() -> dict[str, Any]:
             "month_ago": analytics.vo2_on(points, today - dt.timedelta(weeks=4)),
             "year_ago": analytics.vo2_on(points, today - dt.timedelta(days=365)),
             "best": {"date": best[0], "value": best[1]}, "goal": _goal(points[-1][1])}
+
+
+def ftp_trend() -> dict[str, Any]:
+    """Garmin's FTP: every change, the high, a year ago, and what the plan uses."""
+    points, today = db.get_ftp(), dt.date.today()
+    if not points:
+        return {"available": False}
+    since = (today - dt.timedelta(days=365)).isoformat()
+    year = [p for p in points if p[0] >= since]
+    best = max(year or points, key=lambda p: p[1])
+    return {"available": True, "points": points, "now": points[-1][1], "date": points[-1][0], "best": {"date": best[0], "value": best[1]},
+            "year_ago": next((v for d, v in reversed(points) if d <= since), None), "own": db.get_setting("ftp_override"), "plan": power()[0]}
 
 
 def _next_run_event() -> dict[str, Any] | None:

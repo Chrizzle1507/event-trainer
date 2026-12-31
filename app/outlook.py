@@ -9,7 +9,7 @@ import datetime as dt
 import math
 from typing import Any
 
-from . import analytics, coach, recovery
+from . import analytics, coach, recovery, trend
 from .athlete import WEEK, Athlete, facts, longest_ever, recorded
 from .i18n import join, num, tr
 from .library import pace
@@ -80,27 +80,100 @@ def _peak(plan: dict[str, Any], sport: str) -> tuple[float, float]:
     return max((w[0] for w in weeks), default=0), max((w[1] for w in weeks), default=0)
 
 
-def run_forecast(plan: dict[str, Any]) -> dict[str, Any]:
-    """Seconds for the running distance: today, and on race day if the plan goes well (fast) or so-so (slow)."""
-    s = plan["season"]
-    me, p, km, e = s.me, s.p, s.km, sum(s.p["easy"]) / 2
-    ahead = [w for w in _weeks_on(plan) if not w["recovery"]]
-    good, (load, long) = len(ahead), _peak(plan, "run")
-    v, before = p["vdot"], me.fitness()["before"]
+def _race_day(s: Any, v: float, before: float, good: float, load: float, long: float) -> tuple[float, float]:
+    """(fast, slow): seconds on race day for somebody with this form who still has so many good weeks. before = form without
+    a break, load and long = minutes of the biggest week and of the longest run on the way."""
     back = min(before, v * (1 + .012 * good))                    # what a break has cost comes back quickly
     left = max(0, good - (back / v - 1) / .012)
     rate, most = next(g[1:] for g in coach.GAIN if v < g[0])
-    base = max(30.0, me.usual("run", s.start))
+    base = max(30.0, s.me.usual("run", s.start))
     more = min(1.0, .45 + max(0.0, load / base - 1) * .9)        # more training than before brings more than the same again
     if s.n["run"] < 3 and s.sport == "run":
         more *= .7
     gain = min(most, rate * left) * more
+    e = sum(s.p["easy"]) / 2
     k, w = long * 60 / e, load * 60 / e
-    now_k = me.longest("run", me.now) * 60 / e
-    now = coach.predict(me, km, v, now_k, me.level("run", me.now) * 60 / e)
-    guess = 1.04 if p["source"] == "guess" else 1.02 if p["source"] == "runs" else 1.0
-    fast, slow = coach.predict(me, km, back * (1 + gain), k, w), coach.predict(me, km, back * (1 + gain * .35), k * .92, w * .85) * 1.01 * guess
-    return {"now": now, "fast": min(fast, slow), "slow": slow, "guess": p["source"] != "race"}
+    guess = 1.04 if s.p["source"] == "guess" else 1.02 if s.p["source"] == "runs" else 1.0
+    fast, slow = coach.predict(s.me, s.km, back * (1 + gain), k, w), coach.predict(s.me, s.km, back * (1 + gain * .35), k * .92, w * .85) * 1.01 * guess
+    return min(fast, slow), slow
+
+
+def run_forecast(plan: dict[str, Any]) -> dict[str, Any]:
+    """Seconds for the running distance: today, and on race day if the plan goes well (fast) or so-so (slow)."""
+    s = plan["season"]
+    me, v, e = s.me, s.fit["vdot"], sum(s.p["easy"]) / 2
+    good = sum(1 for w in _weeks_on(plan) if not w["recovery"])
+    fast, slow = _race_day(s, v, s.fit["before"], good, *_peak(plan, "run"))
+    now = coach.predict(me, s.km, v, me.longest("run", me.now) * 60 / e, me.level("run", me.now) * 60 / e)
+    return {"now": now, "fast": fast, "slow": slow, "guess": s.p["source"] != "race"}
+
+
+def _level(want: float, f: dict[str, Any], sport: str) -> str:
+    """How well a goal time fits the forecast: easy | ok | tight | risk."""
+    if want > f["now"] * 1.05 and want > f["slow"] * 1.03:
+        return "easy"
+    if want >= f["fast"] + .3 * (f["slow"] - f["fast"]):
+        return "ok"
+    return "tight" if want >= f["fast"] * _SLACK[sport if f["guess"] else "race"] else "risk"
+
+
+def track(plan: dict[str, Any], weeks: int = 12) -> dict[str, Any] | None:
+    """Does the goal come closer or move away? What could be expected on race day, week by week with the form of that time.
+    A new judgement needs two Mondays in a row, so a single bad week never changes it."""
+    s = plan.get("season")
+    if not s or s.sport != "run" or s.p["source"] == "guess" or s.race < s.me.now:
+        return None
+    line, gone, end, f = trend.curve(), trend.idle("run"), trend.today(), run_forecast(plan)
+    if end not in line:
+        return None
+    peak, want, out = _peak(plan, "run"), s.goal.get("goal_time_s"), []
+    ahead = {w["start"]: not w["recovery"] and w["phase"] != "Taper" and not w["is_race_week"] for w in plan["weeks"]}
+    first = min(line) + 8 * WEEK
+    for k in range(weeks, -1, -1):
+        mon = s.me.now - k * WEEK
+        day = mon - dt.timedelta(days=1) if k else end
+        if day < first or day not in line:
+            continue
+        v = s.fit["vdot"] * math.exp(line[day][0] - line[end][0])
+        good = sum(1 for m, ok in ahead.items() if ok and m >= mon.isoformat())
+        good += .75 * max(0, (s.start - max(mon, s.start - 40 * WEEK)).days // 7)      # weeks before the plan began
+        fast, slow = _race_day(s, v, v / (1 - gone.get(day, 0)), good, *peak)
+        out.append({"day": mon.isoformat(), "fast": round(fast), "slow": round(slow), "level": want and _level(want, {**f, "fast": fast, "slow": slow}, s.sport)})
+    if not out:
+        return None
+    was, steady = out[max(0, len(out) - 5)], None
+    for a, b in zip(out, out[1:]):                              # the judgement that held for two weeks
+        steady = b["level"] if a["level"] == b["level"] else steady
+    before = None
+    for a, b in zip(out[:-4], out[1:-4]):
+        before = b["level"] if a["level"] == b["level"] else before
+    mid = lambda x: (x["fast"] + x["slow"]) / 2
+    res = {"goal": want, "line": out, "now": [_round(f["fast"]), _round(f["slow"])], "then": [_round(was["fast"]), _round(was["slow"])] if len(out) > 4 else None,
+           "faster_s": round(mid(was) - mid(out[-1])) if len(out) > 4 else None, "level": steady or out[-1]["level"]}
+    if want:
+        res["verdict"] = LEVEL[res["level"]]
+        res["changed"] = before if before and before != res["level"] and res["level"] == out[-1]["level"] else None
+        k, w, lo, hi = *(x * 60 / (sum(s.p["easy"]) / 2) for x in (peak[1], peak[0])), 20.0, 85.0
+        for _ in range(30):                                     # the form this goal needs on race day
+            v = (lo + hi) / 2
+            lo, hi = (v, hi) if coach.predict(s.me, s.km, v, k, w) > want else (lo, v)
+        res["tempo"] = {"now": pace(coach.pace_at(s.fit["vdot"], .87)), "plan": pace(coach.pace_at(s.fit["vdot"] * (1 + s.gain(s.total - 1)), .87)), "needs": pace(coach.pace_at(lo, .87))}
+        res["easier"] = _round(f["fast"]) if res["level"] == "risk" else None
+    return res
+
+
+def news(goal: dict[str, Any], t: dict[str, Any] | None) -> Any | None:
+    """One sentence for the start page when the judgement about the goal has changed."""
+    if not t or not t.get("changed"):
+        return None
+    order = ["risk", "tight", "ok", "easy"]
+    x = {"goal": hms(t["goal"]), "a": t["now"][0], "b": t["now"][1]}
+    if order.index(t["level"]) > order.index(t["changed"]):
+        return (tr("Your goal of {goal} has become easy for you. Right now {a} to {b} is to be expected on race day, so you could aim higher.", **x) if t["level"] == "easy" else
+                tr("Your goal of {goal} has come closer. Right now {a} to {b} is to be expected on race day.", **x))
+    if t["level"] == "risk":
+        return tr("With the form of the last weeks your goal of {goal} is no longer realistic. Right now {a} to {b} is to be expected on race day. The plan goes on and trains you at paces you can hold.", **x)
+    return tr("Your goal of {goal} has moved further away. Right now {a} to {b} is to be expected on race day.", **x)
 
 
 def forecast(plan: dict[str, Any]) -> dict[str, Any] | None:
@@ -172,17 +245,18 @@ def verdict(plan: dict[str, Any]) -> dict[str, Any]:
                 else tr("{km} km", km=num(5 * round(longest[x] / 60 * s.me.ride_speed() / 5))))
 
     if want and f and f.get("all", True):
-        if want > f["now"] * 1.05 and want > f["slow"] * 1.03:
+        fits = _level(want, f, s.sport)
+        if fits == "easy":
             level = "easy"
             reasons.append(tr("You could do this today: your training points to about {now} right now, and to {then} on race day. That is fine if you want to run relaxed or pace "
                               "somebody. If you want to test yourself, choose a faster goal. The training paces follow your fitness, not the slow goal.",
                               now=_round(f["now"]), then=between(f)))
-        elif want >= f["fast"] + .3 * (f["slow"] - f["fast"]):
+        elif fits == "ok":
             reasons.append(tr("Your training points to about {now} today. With this plan {then} is realistic on race day, so {goal} fits.", now=_round(f["now"]), then=between(f), goal=hms(want)))
         elif blind and analytics.vdot_for_time(want, min(s.km, 42.195)) <= s.p["vdot"] + 14:
             level = "tight"
             reasons.append(tr("The app cannot judge {goal} yet, because it does not know how fast you are. Enter a race or a fast run you remember, or run 5 km as fast as you can in the first weeks.", goal=hms(want)))
-        elif want >= f["fast"] * _SLACK[s.sport if f["guess"] else "race"]:
+        elif fits == "tight":
             level = "tight"
             reasons.append(tr("Your training points to about {now} today and to {then} on race day. {goal} only works if everything goes well: no longer breaks, "
                               "good weather, a flat course.", now=_round(f["now"]), then=between(f), goal=hms(want)))

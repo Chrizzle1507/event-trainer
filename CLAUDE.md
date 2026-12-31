@@ -63,6 +63,12 @@ These are decisions of the maintainer. Do not change them without asking.
   same pace, training effect, days without training. New paces come on Mondays, only a break counts at once. A single
   run must never move them much. Races are one voice among others and lose their weight as the form changes.
 - The form changes how fast, not what and when: kinds of sessions, training days and the goal stay. The user can hold the paces.
+- Learn, but never jump: the plan takes over half of a change every Monday and ignores tiny ones. A gap of a week between two
+  runs must hardly show. Before changing a constant in `trend.py`, replay old recordings week by week and count how
+  often a change is taken back, how close the paces are to the threshold pace of the watch and to the best runs.
+- The app says when the goal comes closer or moves away (`outlook.track`), once and only when two Mondays agree. It never
+  changes the goal and never nags.
+- The FTP follows Garmin with every sync (table `ftp`), unless the user enters an own value.
 - Tempo runs and intervals of the coming weeks are planned faster towards the race, never faster than is realistic. A 5 km
   test run belongs into every second recovery week. Test changes here on real recordings and with several cycles of
   training and breaks, not only on one made-up runner.
