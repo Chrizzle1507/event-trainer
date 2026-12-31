@@ -335,14 +335,14 @@ def pulse_step() -> dict[str, Any] | None:
     goal = _goal()
     goal = {"sport": "run", "target_km": 10.0, "config": {}} if goal.get("is_default") else _adopt(goal)
     fit = coach._me(goal).fitness()
-    taken = trend.steps(fit["proof"]) if fit["proof"] else []
+    taken = trend.steps(fit["proof"])
     if not taken:
         return None
     last, day = taken[-1], taken[-1]["day"].isoformat()
-    now, before = coach.old_paces(goal, taken), coach.old_paces(goal, taken[:-1])
+    now, before = coach.old_paces(goal, taken), coach.old_paces(goal, trend.without_last(taken))
     if last["by"] and (now["E"], now["T"]) == (before["E"], before["T"]):               # smaller than what an old race loses anyway
         return None
-    return {"day": day, "since": fit["proof"].isoformat(), "faster": last["by"] > 0, "undone": not last["by"], "runs": last["runs"], "easy": [before["E"], now["E"]], "tempo": [before["T"], now["T"]],
+    return {"day": day, "since": fit["proof"] and fit["proof"].isoformat(), "faster": last["by"] > 0, "undone": not last["by"], "runs": last["runs"], "easy": [before["E"], now["E"]], "tempo": [before["T"], now["T"]],
             "new": bool(last["by"]) and (db.get_setting("pulse_seen") or "") < day and (dt.date.today() - last["day"]).days < trend.BLOCK}
 
 

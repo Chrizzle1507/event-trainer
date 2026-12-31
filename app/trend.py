@@ -9,6 +9,7 @@ from __future__ import annotations
 import collections
 import datetime as dt
 import math
+import statistics
 from typing import Any
 
 from . import db
@@ -28,8 +29,8 @@ def _steady(series: dict[str, Any]) -> tuple[float, float] | None:
     return (sum(p[1] for p in parts) / sec * 60, sum(p[0] * p[2] for p in parts) / sec) if sec > 900 else None
 
 
-def runs() -> list[tuple[dt.date, float, Any]]:
-    """(day, metres per minute for each heartbeat above REST, watch) of every easy run, oldest first."""
+def runs() -> list[tuple[dt.date, float, Any, float]]:
+    """(day, metres per minute for each heartbeat above REST, watch, heartbeats above REST) of every easy run, oldest first."""
     key = (str(db.DB_PATH), db.version(), dt.date.today().isoformat())
     if _cache.get("key") != key:
         weather, out = db.get_weather_map(), []
@@ -40,15 +41,15 @@ def runs() -> list[tuple[dt.date, float, Any]]:
             hills = 1 + min(.2, 2.5 * s["climb"] / (s["km"] * 1000))
             temp = (weather.get(s["id"]) or {}).get("temp_c")
             pulse -= 2.5 * s["min"] / 60 + .25 * max(0, (temp if temp is not None else COOL) - COOL)
-            out.append((s["day"], speed * hills / (pulse - REST), s.get("watch")))
+            out.append((s["day"], speed * hills / (pulse - REST), s.get("watch"), pulse - REST))
         _cache.update(key=key, rows=out)
     return _cache["rows"]
 
 
-def _level(rows: list[tuple[dt.date, float, Any]], day: dt.date) -> tuple[float, float, int, Any] | None:
+def _level(rows: list[tuple[dt.date, float, Any, float]], day: dt.date) -> tuple[float, float, int, Any] | None:
     """(level, how sure it is, runs, watch). The newest runs count most, four weeks earlier half as much. Only runs with the
     watch that was used most, because two watches can differ by several beats."""
-    near = [(x, .5 ** ((day - d).days / 28), w) for d, x, w in rows if day - dt.timedelta(days=LOOK) <= d < day]
+    near = [(x, .5 ** ((day - d).days / 28), w) for d, x, w, _ in rows if day - dt.timedelta(days=LOOK) <= d < day]
     watch = collections.Counter(w for _, _, w in near).most_common(1)[0][0] if near else None
     near = [(x, k) for x, k, w in near if w == watch]
     if len(near) < NEED:
@@ -57,41 +58,66 @@ def _level(rows: list[tuple[dt.date, float, Any]], day: dt.date) -> tuple[float,
     return sum(x * w for x, w in near) / total, NOISE * math.sqrt(sum(w * w for _, w in near)) / total, len(near), watch
 
 
-def steps(since: dt.date) -> list[dict[str, Any]]:
-    """The changes since a day on which the form was known, for example a race."""
+def steps(since: dt.date | None) -> list[dict[str, Any]]:
+    """The changes since a day on which the form was known, for example a race. Without one they are counted from the first
+    recorded runs on."""
     rows, today, undone, out = runs(), dt.date.today(), db.get_setting("pulse_undone") or [], []
-    seen, before = _level(rows, since + dt.timedelta(days=8)), 0
-    now, watch = seen and seen[0], seen and seen[3]
-    for k in range((since.toordinal() // BLOCK + 1) * BLOCK + 1, today.toordinal() + 1, BLOCK):        # always the same Mondays, so nothing jumps in between
+    if not rows:
+        return []
+    seen, before, blind = _level(rows, since + dt.timedelta(days=8)) if since else None, 0, 0
+    now, watch, held = seen and seen[0], seen and seen[3], None
+    for k in range(((since or rows[0][0]).toordinal() // BLOCK + 1) * BLOCK + 1, today.toordinal() + 1, BLOCK):        # always the same Mondays, so nothing jumps in between
         day = dt.date.fromordinal(k)
         seen = _level(rows, day)
         if not seen:
-            before = 0
+            before, blind = 0, blind + 1
             continue
-        if not now or seen[3] != watch:                         # a new watch is no change of the form, so the comparison starts again
-            now, watch, before = seen[0], seen[3], 0
+        # a new watch is no change of the form, so the comparison starts again. After months without runs, too, if there was no race
+        if not now or seen[3] != watch or (not since and blind > 2):
+            now, watch, held, before, blind = seen[0], seen[3], None, 0, 0
             continue
-        diff = seen[0] / now - 1
+        diff, blind = seen[0] / now - 1, 0
         way = 0 if abs(diff) < CLEAR * seen[1] else 1 if diff > 0 else -1
         if way and way == before:
             if day.isoformat() in undone:                       # taken back: what the pulse shows now is the new normal
-                now, way = seen[0], 0
+                now, held, way = seen[0], held or now, 0
                 out.append({"day": day, "by": 0.0, "runs": seen[2]})
             else:
                 by = max(-STEP, min(STEP, diff))
-                now *= 1 + by
+                now, held = now * (1 + by), None
                 out.append({"day": day, "by": by, "runs": seen[2]})
         before = way
+    if out:
+        out[-1]["level"] = held or now
     return out
 
 
-def learn(fit: dict[str, Any], taken: list[dict[str, Any]] | None = None) -> float:
-    """The VDOT the paces come from. An old race already counts a little less every month. If the pulse shows a loss, the
-    larger of the two counts, never both."""
-    if not fit.get("proof"):                                    # no race: the paces come from the easy runs of the last months anyway
-        return fit["vdot"]
-    k = math.prod(1 + s["by"] for s in (steps(fit["proof"]) if taken is None else taken))
-    return fit["vdot"] * k if k > 1 else min(fit["vdot"], fit["raw"] * k) if k < 1 else fit["vdot"]
+def without_last(taken: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same steps as if the last one had not happened."""
+    last = taken[-1]
+    return taken[:-1] + [{**last, "by": 0.0, "level": last["level"] / (1 + last["by"])}]
+
+
+def learn(fit: dict[str, Any], seen: float | None, taken: list[dict[str, Any]] | None = None) -> tuple[float, float | None]:
+    """(VDOT, usual easy pace in s/km) with what the pulse says.
+
+    With a race: an old race already counts a little less every month. If the pulse shows a loss, the larger of the two
+    counts, never both. Without one the paces come from the easy runs of the last five months. Somebody who keeps to them
+    would never get faster, so they are moved to the pace that takes the usual effort of the last year with the form of today."""
+    taken = steps(fit.get("proof")) if taken is None else taken
+    if not taken:
+        return fit["vdot"], seen
+    if fit.get("proof"):
+        k = math.prod(1 + s["by"] for s in taken)
+        return (fit["vdot"] * k if k > 1 else min(fit["vdot"], fit["raw"] * k) if k < 1 else fit["vdot"]), seen
+    last, today = taken[-1], dt.date.today()
+    if fit["source"] != "runs" or not seen or (today - last["day"]).days > 300:
+        return fit["vdot"], seen
+    rows = [r for r in runs() if (today - r[0]).days <= 365]
+    rows = [r for r in rows if r[2] == rows[-1][2]]             # only the watch of today
+    speeds = [x * effort for day, x, _, effort in rows if (today - day).days <= 150]
+    k = max(.92, min(1.08, last["level"] * statistics.median(r[3] for r in rows) / statistics.median(speeds))) if len(speeds) >= NEED else 1
+    return fit["vdot"] * k, seen / k
 
 
 def undo(day: str, back: bool = True) -> None:

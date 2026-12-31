@@ -10,7 +10,7 @@ from unittest import mock
 
 from tests.base import Case, Day, real_date
 
-from app import coach, db, i18n, outlook, suggestions, trend
+from app import analytics, athlete, coach, db, i18n, outlook, suggestions, trend
 
 # easy pace in min/km, race over 10 km in min, minutes of the runs in a normal week
 LEVELS = {"new": (8.5, None, []), "jogger": (7.4, 64, [30, 30, 45]), "hobby": (6.4, 52, [40, 40, 75]), "solid": (5.7, 45, [45, 45, 40, 90]),
@@ -158,6 +158,37 @@ class PulseOfMany(Case):
                     else:
                         self.assertLess(abs(mean), .02)
                         self.assertLess(often, 2)
+
+    def follow(self, kind: str, gain: float, no: int, weeks: int = 52) -> float:
+        """Somebody without a race who keeps to the easy pace of the app. How much faster is it in the end?"""
+        rnd, rows, first = Random(f"{kind}{gain}{no}"), [], None
+        v, hr, rest, often, noise = self.KINDS[kind]
+        want, goal, start = v, {"sport": "run", "target_km": 10.0, "config": {}}, Day.now
+        with (mock.patch.object(athlete, "sessions", lambda: rows), mock.patch.object(trend, "sessions", lambda: rows), mock.patch.object(db, "get_weather_map", dict),
+              mock.patch.object(db, "get_series", lambda _: None), mock.patch.object(analytics, "best_efforts", lambda _=None: []), mock.patch.object(analytics, "_latest_vo2", lambda: None)):
+            for w in range(-20, weeks + 1):
+                self.day(start + dt.timedelta(weeks=w))
+                trend._cache.clear()
+                if w >= 0 and w % 4 == 0:
+                    easy = sum(coach.paces(athlete.Athlete({}, Day.today()), goal)["easy"]) / 2
+                    first, want = first or easy, 3600 / easy
+                for d in range(7):
+                    if rnd.random() < often / 7:
+                        speed, minutes = want * rnd.gauss(1, .03), rnd.uniform(35, 60)
+                        pulse = rest + (hr - rest) * speed / v / (1 + gain * min(1, max(0, w / 36))) + rnd.gauss(0, noise)
+                        rows.append({"id": len(rows), "day": Day.now + dt.timedelta(days=d), "sport": "run", "hard": False, "min": minutes, "km": speed * minutes / 60, "hr": pulse,
+                                     "top": 0, "climb": 0, "watch": 1, "watts": 0, "best20": 0})
+        trend._cache.clear()
+        self.day(start)
+        return first / easy - 1
+
+    def test_faster_without_a_race(self) -> None:
+        for kind in ("beginner", "hobby", "ambitious", "seldom"):
+            with self.subTest(kind=kind):
+                up, same, down = (statistics.mean(self.follow(kind, gain, no) for no in range(4)) for gain in (.1, 0, -.1))
+                self.assertGreater(up, .03)
+                self.assertLess(abs(same), .025)
+                self.assertLess(down, -.015)
 
 
 if __name__ == "__main__":

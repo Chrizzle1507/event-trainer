@@ -289,7 +289,7 @@ function renderToday(s) {
 // what the pulse of the last weeks changed in the running paces
 function pulseText(p) {
   return `<p><b>${p.faster ? T`Your running paces are now a little faster` : T`Your running paces are now a little slower`}</b></p>
-    <p>${p.faster ? T`In the last two months your pulse at the same pace was lower than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was higher than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.`}
+    <p>${p.faster ? p.since ? T`In the last two months your pulse at the same pace was lower than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was lower than before. This comes from ${p.runs} easy runs.` : p.since ? T`In the last two months your pulse at the same pace was higher than around your best run on ${fmtDate(p.since)}. This comes from ${p.runs} easy runs.` : T`In the last two months your pulse at the same pace was higher than before. This comes from ${p.runs} easy runs.`}
     ${T`Easy runs: ${p.easy[1]} instead of ${p.easy[0]} /km. Tempo runs: ${p.tempo[1]} instead of ${p.tempo[0]} /km.`}</p>`;
 }
 async function pulseStep(day, undo) {
@@ -840,7 +840,7 @@ function renderPace(e, p) {
   const t = e.trend, word = t && { up: T`You have become faster`, down: T`You have become slower`, flat: T`This has stayed about the same` }[t.dir];
   $("#effNote").innerHTML = `<p>${t ? T`${word}: ${t.now} /km over the last four weeks, ${t.before} /km in the eight weeks before.` : T`A trend needs a few more easy runs.`}</p>
     <details class="explain"><summary>${T`How is this calculated?`}</summary><div class="explain-body"><p>${T`Only easy runs count. Their pace is converted to a pulse of ${e.pulse}, your usual pulse on them. Higher means faster. Heat and tired legs push the value down, so look at the course over weeks and not at a single point.`}</p>
-    <p>${T`Every four weeks the app checks whether your pulse has changed since your last strong race. If two checks in a row say the same, your running paces move by a small step. Your goal, your training days and your long run stay as they are.`}</p></div></details>
+    <p>${T`Every four weeks the app checks whether your pulse has changed since your last strong race, or without a race compared with your earlier runs. If two checks in a row say the same, your running paces move by a small step. Your goal, your training days and your long run stay as they are.`}</p></div></details>
     ${!p ? "" : p.undone ? `<div class="pulse-step"><p>${T`The change of ${fmtDate(p.day)} was taken back.`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', false)">${T`Use it after all`}</button></div>`
       : `<div class="pulse-step">${pulseText(p)}<p class="muted">${T`Since ${fmtDate(p.day)}`}</p><button class="ghost sm" onclick="pulseStep('${p.day}', true)">${T`Take back`}</button></div>`}`;
 }

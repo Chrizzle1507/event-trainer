@@ -52,14 +52,15 @@ def paces(me: Athlete, goal: dict[str, Any], taken: list[dict[str, Any]] | None 
     """Training paces in s/km. Race pace is the pace of your goal, but never much faster than what you can run
     today: training at a wish makes nobody fast, it only makes them tired. The pulse of the
     last weeks moves them in small steps, see trend.py. `taken` asks what they would be with other steps."""
-    fit, seen = me.fitness(), me.easy_pace()
-    v, race = trend.learn(fit, taken), (goal.get("target_km") or 10.0) if goal.get("sport") in ("run", "tri") else 10.0
+    fit = me.fitness()
+    v, seen = trend.learn(fit, me.easy_pace(), taken)
+    race = (goal.get("target_km") or 10.0) if goal.get("sport") in ("run", "tri") else 10.0
     if fit["source"] == "race":
         easy = (pace_at(v, .72), pace_at(v, .62))
         if seen and seen > easy[1]:
             easy = (easy[1] * .97, min(seen, easy[1] * 1.1))
     elif seen:
-        easy = (seen * .98, seen * 1.06)
+        easy = (seen * .96, seen * 1.04)                        # around the usual pace, otherwise the runs would get slower every week
     else:
         easy = (pace_at(v, .72), pace_at(v, .6))
     easy = (max(easy[0], pace_at(v, .87) * 1.05), max(easy[1], pace_at(v, .87) * 1.12))      # long breaks slow the fast end first

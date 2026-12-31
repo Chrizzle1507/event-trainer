@@ -21,9 +21,9 @@ The interface speaks English and German (switch it in the settings).
 - **What you really did counts**: every week is calculated from the weeks before it. Missed sessions are not caught
   up, and after a break or an injury training starts again short and easy
 - **Learns from your pulse**: a lower pulse at the same pace means you are fitter. Every four weeks the app compares
-  your easy runs with the time of your last strong race. When two checks in a row agree, your running paces move by a
-  small step, 3 % at most. Heat is taken out, and a new watch starts the comparison again. It needs a race or a
-  really hard run to compare with. You see why, and one click takes it back. Your goal and your training days stay as they are
+  your easy runs with the time of your last strong race, or with your earlier runs if there was none. When two checks
+  in a row agree, your running paces move by a small step, 3 % at most. Heat is taken out, and a new watch starts the
+  comparison again. You see why, and one click takes it back. Your goal and your training days stay as they are
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one
 - **Strength**: a short list of exercises with sets and repeats, two programmes that take turns

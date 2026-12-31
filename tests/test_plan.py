@@ -456,6 +456,20 @@ class Pulse(Case):
         self.assertLess(self.paces(ev)["T"], self.paces(ev, taken=[])["T"])
         self.assertTrue(suggestions.build()["pulse"]["faster"])
 
+    def test_without_a_race(self) -> None:
+        ev = self.runner(130)
+        with db.get_conn() as con:
+            con.execute("DELETE FROM activities WHERE avg_hr = 172")
+        self.assertIsNone(coach._me(ev).fitness()["proof"])
+        plain, step = self.paces(ev, taken=[]), suggestions.build()["pulse"]
+        self.assertLess(self.paces(ev)["easy"][0], plain["easy"][0])
+        self.assertLess(self.paces(ev)["T"], plain["T"])
+        self.assertTrue(step["faster"] and step["since"] is None)
+        trend.undo(step["day"])
+        after = suggestions.build()["pulse"]
+        self.assertTrue(after["undone"])
+        self.assertEqual(after["easy"][1], step["easy"][0])     # exactly as before the step
+
     def test_nothing_to_learn(self) -> None:
         for now, odd in ((140, None), (140, (20, 165)), (140, (29, 165)), (141, None)):
             with self.subTest(now=now, odd=odd):
