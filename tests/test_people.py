@@ -1,13 +1,16 @@
 """Many different people get a plan, with goals from sensible to absurd. A coach's basic rules have to hold for all of them."""
 import datetime as dt
 import json
+import math
 import re
+import statistics
 import unittest
 from random import Random
+from unittest import mock
 
 from tests.base import Case, Day, real_date
 
-from app import coach, db, i18n, outlook, suggestions
+from app import coach, db, i18n, outlook, suggestions, trend
 
 # easy pace in min/km, race over 10 km in min, minutes of the runs in a normal week
 LEVELS = {"new": (8.5, None, []), "jogger": (7.4, 64, [30, 30, 45]), "hobby": (6.4, 52, [40, 40, 75]), "solid": (5.7, 45, [45, 45, 40, 90]),
@@ -108,6 +111,53 @@ class People(Case):
                 continue
             ranks.append(RANK[outlook.verdict(coach.season(suggestions.draft_goal(self.goal(c, seconds))))["level"]])
         self.assertEqual(ranks, sorted(ranks, reverse=True))
+
+
+class PulseOfMany(Case):
+    """Many different runners, and everything that moves the pulse without a change of the form."""
+    WEEKS = 44
+    KINDS = {"beginner": (7.6, 158, 65, 2.5, 5), "hobby": (9.6, 148, 58, 3.2, 4.5), "ambitious": (11.8, 140, 48, 5, 4),       # km/h, pulse, resting pulse, runs a week, noise
+             "fast": (13.6, 134, 42, 7, 4), "older": (8.8, 122, 60, 3, 4.5), "seldom": (9.4, 150, 62, 1.6, 5.5)}
+
+    def steps(self, kind: str, story: str, n: int = 25) -> list[tuple[int, float]]:
+        """(number of steps, change of the paces at the end) for n runners of this kind."""
+        rnd, race, out = Random(kind + story), Day.now - dt.timedelta(weeks=self.WEEKS), []
+        for _ in range(n):
+            v, hr, rest, often, noise = self.KINDS[kind]
+            v, hr, warm, rows, weather = v * rnd.uniform(.92, 1.08), hr + rnd.gauss(0, 5), rnd.random(), [], {}
+            for d in range(-70, self.WEEKS * 7):
+                if rnd.random() > often / 7 or (story == "break" and 120 <= d < 162):
+                    continue
+                form = 1 + {"fitter": .1, "weaker": -.1}.get(story, 0) * min(1, max(0, d / 215))
+                speed, late = v * rnd.gauss(1, .035), d > 100
+                temp = 11 + 10 * math.sin(2 * math.pi * (d / 365 + warm)) if story == "summer" else 10
+                pulse = rest + (hr - rest) * speed / v / form + .35 * max(0, temp - 12) + rnd.gauss(0, noise) + (5 if late and story == "new watch" else 0)
+                if story == "bad sensor" and rnd.random() < .12:
+                    pulse += 25
+                i, minutes = len(rows), rnd.uniform(35, 65)
+                rows.append({"id": i, "day": race + dt.timedelta(days=d), "sport": "run", "hard": False, "min": minutes, "km": speed * minutes / 60, "hr": pulse,
+                             "climb": 0, "watch": 2 if late and story == "new watch" else 1})
+                weather[i] = {"temp_c": temp}
+            trend._cache.clear()
+            with mock.patch.object(trend, "sessions", lambda: rows), mock.patch.object(db, "get_weather_map", lambda: weather), mock.patch.object(db, "get_series", lambda _: None):
+                found = trend.steps(race)
+            out.append((len(found), math.prod(1 + s["by"] for s in found) - 1))
+        trend._cache.clear()
+        return out
+
+    def test_finds_the_form_and_nothing_else(self) -> None:
+        for kind in self.KINDS:
+            for story in ("same", "summer", "new watch", "bad sensor", "fitter", "weaker"):
+                with self.subTest(kind=kind, story=story):
+                    got = self.steps(kind, story)
+                    mean, often = statistics.mean(x for _, x in got), statistics.mean(n for n, _ in got)
+                    if story in ("fitter", "weaker"):
+                        right = sum((x > .03) == (story == "fitter") and abs(x) > .03 for _, x in got)
+                        self.assertGreaterEqual(right, len(got) * .9)
+                        self.assertLess(max(abs(x) for _, x in got), .16)
+                    else:
+                        self.assertLess(abs(mean), .02)
+                        self.assertLess(often, 2)
 
 
 if __name__ == "__main__":

@@ -186,6 +186,7 @@ def sync(days: int = 365, since_last: bool = False) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     sync_curves(api)
+    sync_weather("run", 365, 20)                                # heat raises the pulse, trend.py takes it out again
     if nights.enabled():
         try:        # "reload an older period" reaches back two years at most: 28 days per request
             nights.load(api, None if since_last else min(days, 730) if days > 0 else 730)

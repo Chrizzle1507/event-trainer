@@ -64,7 +64,7 @@ def sessions() -> list[dict[str, Any]]:
             raw = json.loads(a["raw"]) if a.get("raw") else {}
             out.append({"id": a["id"], "day": day, "sport": a["sport"], "min": minutes, "km": (a.get("distance_m") or 0) / 1000,
                         "hard": _hard(a, raw), "watts": raw.get("normPower") or raw.get("avgPower") or 0, "best20": raw.get("maxAvgPower_1200") or 0,
-                        "climb": a.get("elevation_m") or 0,
+                        "climb": a.get("elevation_m") or 0, "watch": raw.get("deviceId") or None,
                         "hr": a.get("avg_hr") or 0, "top": a.get("max_hr") or 0})
         _cache.update(key=key, rows=out, any=bool(out))
     return _cache["rows"]

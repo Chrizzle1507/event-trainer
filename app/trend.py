@@ -6,6 +6,7 @@ are worked out from the recordings each time, only the ones that were taken back
 """
 from __future__ import annotations
 
+import collections
 import datetime as dt
 import math
 from typing import Any
@@ -27,8 +28,8 @@ def _steady(series: dict[str, Any]) -> tuple[float, float] | None:
     return (sum(p[1] for p in parts) / sec * 60, sum(p[0] * p[2] for p in parts) / sec) if sec > 900 else None
 
 
-def runs() -> list[tuple[dt.date, float]]:
-    """(day, metres per minute for each heartbeat above REST) of every easy run, oldest first."""
+def runs() -> list[tuple[dt.date, float, Any]]:
+    """(day, metres per minute for each heartbeat above REST, watch) of every easy run, oldest first."""
     key = (str(db.DB_PATH), db.version(), dt.date.today().isoformat())
     if _cache.get("key") != key:
         weather, out = db.get_weather_map(), []
@@ -39,30 +40,36 @@ def runs() -> list[tuple[dt.date, float]]:
             hills = 1 + min(.2, 2.5 * s["climb"] / (s["km"] * 1000))
             temp = (weather.get(s["id"]) or {}).get("temp_c")
             pulse -= 2.5 * s["min"] / 60 + .25 * max(0, (temp if temp is not None else COOL) - COOL)
-            out.append((s["day"], speed * hills / (pulse - REST)))
+            out.append((s["day"], speed * hills / (pulse - REST), s.get("watch")))
         _cache.update(key=key, rows=out)
     return _cache["rows"]
 
 
-def _level(rows: list[tuple[dt.date, float]], day: dt.date) -> tuple[float, float, int] | None:
-    """(level, how sure it is, runs). The newest runs count most, four weeks earlier half as much."""
-    near = [(x, .5 ** ((day - d).days / 28)) for d, x in rows if day - dt.timedelta(days=LOOK) <= d < day]
+def _level(rows: list[tuple[dt.date, float, Any]], day: dt.date) -> tuple[float, float, int, Any] | None:
+    """(level, how sure it is, runs, watch). The newest runs count most, four weeks earlier half as much. Only runs with the
+    watch that was used most, because two watches can differ by several beats."""
+    near = [(x, .5 ** ((day - d).days / 28), w) for d, x, w in rows if day - dt.timedelta(days=LOOK) <= d < day]
+    watch = collections.Counter(w for _, _, w in near).most_common(1)[0][0] if near else None
+    near = [(x, k) for x, k, w in near if w == watch]
     if len(near) < NEED:
         return None
     total = sum(w for _, w in near)
-    return sum(x * w for x, w in near) / total, NOISE * math.sqrt(sum(w * w for _, w in near)) / total, len(near)
+    return sum(x * w for x, w in near) / total, NOISE * math.sqrt(sum(w * w for _, w in near)) / total, len(near), watch
 
 
 def steps(since: dt.date) -> list[dict[str, Any]]:
     """The changes since a day on which the form was known, for example a race."""
     rows, today, undone, out = runs(), dt.date.today(), db.get_setting("pulse_undone") or [], []
     seen, before = _level(rows, since + dt.timedelta(days=8)), 0
-    now = seen and seen[0]
+    now, watch = seen and seen[0], seen and seen[3]
     for k in range((since.toordinal() // BLOCK + 1) * BLOCK + 1, today.toordinal() + 1, BLOCK):        # always the same Mondays, so nothing jumps in between
         day = dt.date.fromordinal(k)
         seen = _level(rows, day)
-        if not seen or not now:
-            now, before = now or (seen and seen[0]), 0
+        if not seen:
+            before = 0
+            continue
+        if not now or seen[3] != watch:                         # a new watch is no change of the form, so the comparison starts again
+            now, watch, before = seen[0], seen[3], 0
             continue
         diff = seen[0] / now - 1
         way = 0 if abs(diff) < CLEAR * seen[1] else 1 if diff > 0 else -1
