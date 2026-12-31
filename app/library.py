@@ -139,6 +139,13 @@ class Runner:
         return self._around(tr("5 km test run"), tr("5 km as fast as you can keep up evenly, on a flat route. Begin with about {p}/km and use the last kilometre to give everything. "
                                                    "It shows how fit you are today, and your paces follow", p=pace(p)), [{"r": "work", "m": 5000, "p": near(p)}])
 
+    def trial10(self, easy: float) -> Session:
+        """On the day of the long run, so it takes its place. easy = minutes before and after it together."""
+        p, warm = self.p["P10"], 5 * round(easy * .55 / 5)
+        return self._around(tr("10 km test run"), tr("10 km as fast as you can keep up evenly, on a flat route, better still in a real 10 km race. Eat, warm up and dress as on race day. "
+                                                    "Begin with about {p}/km and get faster only after 7 km. It shows if your goal still fits, and your paces follow", p=pace(p)),
+                            [{"r": "work", "m": 10000, "p": near(p)}], "long", warm=max(10, warm), cool=max(10, 5 * round((easy - warm) / 5)))
+
     def brisk(self, work: float) -> Session:
         """First faster minutes for beginners, by feel."""
         n = max(4, min(10, round(work)))

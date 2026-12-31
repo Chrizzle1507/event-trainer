@@ -396,6 +396,15 @@ class _Season:
         near = any(abs((dt.date.fromisoformat(e["date"]) - mon).days) <= 24 for e in self.others)
         return self.easier(i) and (self.build_n - i) % 8 == 4 and load >= 90 and self.sport == "run" and not near and not self.prof.get("slow") and not self.prof.get("hurt")
 
+    def trial10(self, i: int, long: float, run: Runner) -> float:
+        """Easy minutes around a 10 km test, 0 = no such test. Before a half marathon or marathon the last test is longer and
+        takes the place of the long run: about six weeks before a marathon, five before a half. Only for people whose long run is
+        that long anyway, for all others it stays at 5 km."""
+        hard = run.p["P10"] / 6
+        if self.build_n - i != 4 or self.km < 15 or hard > 62 or hard + 25 > min(max(long * 1.1, 75), self.caps[self.long_day] or 0):
+            return 0.0
+        return max(25.0, min(40.0, long * .9 - hard))
+
     def plain(self, mon: dt.date) -> bool:
         """New to running: texts without jargon, no hard sessions."""
         return self.me.usual("run", mon) < 90 and self.p["source"] != "race"
@@ -581,7 +590,7 @@ class _Season:
         long = min(c["long"]["run"], load * part) if n > 1 else min(c["long"]["run"], load)
         hard: list[Callable[[float], Session]] = []
         tri = self.sport == "tri"
-        style, share, test = "easy", .25, False
+        style, share, test, around = "easy", .25, False, 0.0
         if steady and not run.plain:
             two = n >= 4 and load >= 230 and phase in ("Build", "Peak") and self.timed and not (c["rec"] or c["soft"] or self.prof.get("slow") or tri)
             if not c["rec"] or load >= 150:
@@ -589,7 +598,10 @@ class _Season:
             if n == 2 and not self.timed and i % 2:
                 hard = []
             test = self.trial(i, load) and c["rec"]
-            if test:
+            around = self.trial10(i, long, run) if test and n > 1 else 0
+            if around:
+                test, c["test"] = False, True
+            elif test:
                 hard = [lambda m: run.trial()]
             if self.km >= 15 and not tri and not c["rec"] and not c["soft"]:
                 turn = (self.build_n - i) % 2 == 1                  # every second week, the last long one included
@@ -606,7 +618,10 @@ class _Season:
         if n > 1 or not hard:
             step = 5 if run.plain or run.walks(long) else None
             minutes = step * round(long / step) if step else math.floor(long * 60 / run.e + .35) * run.e / 60
-            out.append(self.item("run", "long", max(20, minutes), lambda m: run.long(m, style, share)))
+            if around:
+                out.append(self.item("run", "long", around + run.p["P10"] / 6, lambda m: run.trial10(around)))
+            else:
+                out.append(self.item("run", "long", max(20, minutes), lambda m: run.long(m, style, share)))
         hard = hard[: max(0, n - len(out))]
         dose = min(80, max(38, 26 + .16 * load)) if steady else min(39, 15 + 3 * (4 + i // 3), load * .42)
         if c["rec"] or c["soft"] or phase == "Taper":
@@ -699,7 +714,8 @@ class _Season:
             if fit and self.n["run"] <= 3 and phase != "Taper" and not self.prof.get("slow"):
                 make = {"Base": (lambda m: ride.sweetspot(min((m - 25) * .78, 36), i),), "Build": (lambda m: ride.threshold(min((m - 25) * .7, 30), i), lambda m: ride.vo2(min((m - 25) * .5, 20), i)),
                         "Peak": (lambda m: ride.sweetspot(min((m - 25) * .78, 36), i),)}[phase]
-                out[0] = self.item("bike", "quality", 50 if c["rec"] else 65, make[i % len(make)])
+                if not c.get("test"):                               # fresh legs for the 10 km at the end of the week
+                    out[0] = self.item("bike", "quality", 50 if c["rec"] else 65, make[i % len(make)])
             return out
         if load / n < 30:
             n = max(1, int(load // 30))

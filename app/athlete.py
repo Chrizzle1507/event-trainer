@@ -44,8 +44,51 @@ def _vdot_from_easy(sec_per_km: float) -> float:
 _cache: dict[str, Any] = {}
 
 
+def _ftp_on(day: str) -> int | None:
+    """The FTP that was valid before this day. The ride itself may have raised it."""
+    rows = db.get_ftp()
+    return next((w for d, w in reversed(rows) if d < day), rows[0][1] if rows else None) or db.get_setting("ftp_override") or db.get_setting("garmin_ftp")
+
+
+def block_minutes(activity: int, ftp: int) -> float:
+    """Minutes of a ride in blocks of four minutes or more at 86 % of the FTP and above. The watts are a mean of two
+    minutes, so a climb that is over quickly does not count. Single missing readings are skipped, a gap of a minute ends a block."""
+    if (activity, ftp) not in db.watts_cache:
+        series, total = db.get_series(activity) or {}, 0.0
+        rows = [(t, w) for t, w in zip(series.get("time_s") or [], series.get("power") or []) if t is not None and w is not None]
+        added = [0.0]
+        for _, w in rows:
+            added.append(added[-1] + w)
+        mean, lo, hi = [], 0, 0
+        for t, _ in rows:
+            while rows[lo][0] < t - 60:
+                lo += 1
+            while hi < len(rows) and rows[hi][0] <= t + 60:
+                hi += 1
+            mean.append((added[hi] - added[lo]) / (hi - lo))
+        i = 0
+        while i < len(rows):
+            k = i
+            while k < len(rows) and mean[k] >= .84 * ftp and (k == i or rows[k][0] - rows[k - 1][0] <= 60):
+                k += 1
+            if k > i and rows[k - 1][0] - rows[i][0] >= 240 and (added[k] - added[i]) / (k - i) >= .86 * ftp:
+                total += (rows[k - 1][0] - rows[i][0]) / 60
+            i = max(k, i + 1)
+        db.watts_cache[activity, ftp] = total
+    return db.watts_cache[activity, ftp]
+
+
+def hard_watts(a: dict[str, Any], raw: dict[str, Any]) -> bool:
+    """A session of sweet spot or more. The watch often calls it easy, because the pulse stays low on a trainer. Rides of
+    more than two hours are long rides, there a few climbs do not make a hard session."""
+    if a["sport"] != "bike" or not 20 * 60 <= (a.get("duration_s") or 0) <= 7200 or not (raw.get("avgPower") or raw.get("normPower")):
+        return False
+    ftp = _ftp_on(a["start_time"][:10])
+    return bool(ftp) and (raw.get("maxAvgPower_300") or ftp) >= .8 * ftp and block_minutes(a["id"], int(ftp)) >= 18
+
+
 def _hard(a: dict[str, Any], raw: dict[str, Any]) -> bool:
-    if raw.get("trainingEffectLabel") in ("LACTATE_THRESHOLD", "VO2MAX", "ANAEROBIC_CAPACITY", "SPEED"):
+    if raw.get("trainingEffectLabel") in ("LACTATE_THRESHOLD", "VO2MAX", "ANAEROBIC_CAPACITY", "SPEED") or hard_watts(a, raw):
         return True
     z45 = (raw.get("hrTimeInZone_4") or 0) + (raw.get("hrTimeInZone_5") or 0)
     return bool(a.get("duration_s")) and z45 / a["duration_s"] > .25

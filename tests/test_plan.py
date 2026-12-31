@@ -611,10 +611,65 @@ class Form(Case):
     def test_a_test_run_now_and_then(self) -> None:
         self.train(16)
         weeks = suggestions.plan_overview(self.event(42.195, 18, goal=3.5 * 3600)["id"])["weeks"]
-        found = [k for k, w in enumerate(weeks) for x in w["sessions_list"] if x["title"] == "5 km test run"]
+        found = [k for k, w in enumerate(weeks) for x in w["sessions_list"] if "test run" in x["title"]]
         self.assertTrue(1 <= len(found) <= 3, found)
         self.assertLess(found[-1], len(weeks) - 3)
         self.assertTrue(all(b - a >= 6 for a, b in zip(found, found[1:])))
+
+    def test_ten_km_before_a_marathon(self) -> None:
+        """The last test before a marathon is 10 km on the day of the long run, about six weeks before, with fresh legs."""
+        for w in range(1, 17):
+            for d, km in ((1, 11), (3, 12), (4, 9), (6, 23)):
+                self.activity((Day.now - dt.timedelta(weeks=w - 1, days=7 - d), "run", km, km * 5.1))
+        for km, goal, left in ((42.195, 3.4 * 3600, (5, 7)), (21.0975, 5700, (4, 6)), (10, 2580, None)):
+            ev = self.event(km, 18, cfg=config(run=3, bike=1, strength=1), goal=goal)
+            weeks = coach.season(suggestions._goal())["weeks"]
+            tests = [(len(weeks) - 1 - k, wd, x) for k, w in enumerate(weeks) for wd, x in w["days"].items() if "test run" in str(x["title"])]
+            tens = [x for x in tests if x[2]["title"] == "10 km test run"]
+            if not left:
+                self.assertEqual((len(tens), bool(tests)), (0, True))
+            else:
+                (before, wd, x), = tens
+                self.assertTrue(left[0] <= before <= left[1], (km, before))
+                self.assertEqual((wd, x["kind"]), (6, "long"))
+                week = weeks[len(weeks) - 1 - before]
+                self.assertTrue(week["recovery"])
+                self.assertFalse([d for d in week["days"].values() if d["sport"] == "bike" and d["kind"] == "quality"])
+                self.assertFalse([d for wd, d in week["days"].items() if wd in (4, 5) and d["kind"] in ("quality", "long")])
+                self.assertEqual(sum(b.get("m", 0) for b in x["blocks"]), 10000)
+                self.assertGreater(before, 0)
+                det = {**coach.detail(x)}
+                small = suggestions.resize(det, "run", "long", x["title"], .85, None, None)
+                self.assertIn("10 km as fast", str(small["text"]))
+            db.delete_event(ev["id"])
+
+    def test_slow_or_little_running_keeps_the_short_test(self) -> None:
+        self.train(16)
+        self.event(42.195, 18, goal=5.2 * 3600)
+        for w in coach.season(suggestions._goal())["weeks"]:
+            for x in w["days"].values():
+                if x["title"] == "10 km test run":
+                    self.assertLess(x["min"], 105)
+
+    def test_hard_rides_by_watts(self) -> None:
+        """The watch calls a sweet spot session easy if the pulse stays low. The watts say more. Missing readings are no zeros."""
+        db.set_ftp([("2026-01-01", 230)])
+        t = list(range(0, 3300, 14))
+        on = lambda x: 900 <= x < 1620 or 1980 <= x < 2700
+        cases = {"sweet spot": ([None if i % 9 == 0 else 205 if on(x) else 130 for i, x in enumerate(t)], 3), "easy": ([150 for _ in t], 1),
+                 "tempo": ([180 if on(x) else 130 for x in t], 1), "one short climb": ([260 if 900 <= x < 1200 else 140 for x in t], 1)}
+        for name, (watts, level) in cases.items():
+            self.setUp()
+            db.set_ftp([("2026-01-01", 230), (Day.now.isoformat(), 300)])        # the value of the same day came from this ride
+            self.activity((Day.now, "bike", 28, 55))
+            a, = db.get_activities("bike")
+            a = {**a, "raw": json.dumps({"avgPower": 160, "trainingEffectLabel": "AEROBIC_BASE"})}
+            db.set_series(a["id"], {"time_s": t, "power": watts, "hr": [130] * len(t)})
+            self.assertEqual(insights.hardness(a, 190), level, name)
+        self.assertFalse(athlete.hard_watts({**a, "duration_s": 9000}, {"avgPower": 200}))
+        self.assertFalse(athlete.hard_watts({**a, "sport": "run"}, {"avgPower": 200}))
+        with db.get_conn() as con:
+            con.execute("DELETE FROM ftp")
 
     def test_bike_blocks(self) -> None:
         self.activity((Day.now - dt.timedelta(days=2), "bike", 30, 60))

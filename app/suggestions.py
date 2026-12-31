@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from . import analytics, coach, db, focus, garmin_sync, outlook, recovery, trend
+from .athlete import hard_watts
 from .i18n import DAY_NAMES, apply, join, num, tr
 from .race import race_prep
 from .resize import resize
@@ -740,7 +741,7 @@ def _recent_days(n: int = 3) -> list[dict[str, Any]]:
         raw = json.loads(a["raw"]) if a.get("raw") else {}
         dur = a.get("duration_s") or 0
         z45 = (raw.get("hrTimeInZone_4") or 0) + (raw.get("hrTimeInZone_5") or 0)
-        hard = dur > 0 and (z45 / dur) > 0.2
+        hard = dur > 0 and (z45 / dur) > 0.2 or hard_watts(a, raw)
         out.append({"date": (a.get("start_time") or "")[:10], "sport": a["sport"],
                     "hard": hard, "long": dur > 5400, "dur": dur,
                     "km": round((a.get("distance_m") or 0) / 1000.0, 1),
@@ -769,7 +770,7 @@ def _day_summary(n_days: int = 9) -> dict[str, dict[str, Any]]:
         z45 = (raw.get("hrTimeInZone_4") or 0) + (raw.get("hrTimeInZone_5") or 0)
         by.setdefault((a.get("start_time") or "")[:10], []).append({
             "sport": a["sport"], "dur": dur, "km": (a.get("distance_m") or 0) / 1000.0,
-            "name": a.get("name"), "hard": dur > 0 and z45 / dur > 0.2, "long": dur > 5400,
+            "name": a.get("name"), "hard": dur > 0 and z45 / dur > 0.2 or hard_watts(a, raw), "long": dur > 5400,
             "recovery": _is_recovery(st, dur), "z45": z45,
             "label": TYPE_NAME.get(st) or SPORT_NAME.get(a["sport"], a["sport"])})
     return {d: _sum_acts(acts) for d, acts in by.items()}

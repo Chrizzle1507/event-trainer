@@ -68,9 +68,12 @@ These are decisions of the maintainer. Do not change them without asking.
   often a change is taken back, how close the paces are to the threshold pace of the watch and to the best runs.
 - The app says when the goal comes closer or moves away (`outlook.track`), once and only when two Mondays agree. It never
   changes the goal and never nags.
+- A ride counts as hard if Garmin says so or if the watts do: 18 minutes in blocks at 86 % of the FTP of that time
+  (`athlete.hard_watts`). A missing reading is not zero watts.
 - The FTP follows Garmin with every sync (table `ftp`), unless the user enters an own value.
 - Tempo runs and intervals of the coming weeks are planned faster towards the race, never faster than is realistic. A 5 km
-  test run belongs into every second recovery week. Test changes here on real recordings and with several cycles of
+  test run belongs into every second recovery week. Before a half marathon or marathon the last one is 10 km on the day
+  of the long run (`trial10`), with only easy riding before it. Test changes here on real recordings and with several cycles of
   training and breaks, not only on one made-up runner.
 - Sleep, resting heart rate and HRV are optional, off by default and only shown. They must not influence the plan.
 - VO₂max comes from Garmin only, no own estimate.

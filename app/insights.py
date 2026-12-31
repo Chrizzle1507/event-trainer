@@ -9,7 +9,7 @@ import statistics as st
 from typing import Any
 
 from . import analytics, db
-from .athlete import power
+from .athlete import hard_watts, power
 from .i18n import num, tr
 
 POWER_DURATIONS = [(5, "5 s"), (60, "1 min"), (300, "5 min"), (1200, "20 min"), (3600, "60 min")]
@@ -418,13 +418,13 @@ def gear() -> list[dict[str, Any]]:
 
 def hardness(a: dict[str, Any], hr_max: float) -> int:
     """1 easy, 2 moderate, 3 hard. Taken from the main effect Garmin gives a session, because that does not
-    depend on the heart rate zones, which are often set wrong. Long runs count as moderate, as in the plan."""
+    depend on the heart rate zones, which are often set wrong. On the bike the watts count, too. Long runs count as moderate, as in the plan."""
     raw = _raw(a)
     label = raw.get("trainingEffectLabel")
     minutes = (a.get("duration_s") or 0) / 60
     if a["sport"] == "strength":
         return 2 if label in HARD else 1
-    if label in HARD:
+    if label in HARD or hard_watts(a, raw):
         return 3
     if label == "TEMPO":                     # intervals often get this label too, their load per minute gives them away
         return 3 if minutes and (a.get("training_load") or 0) / minutes >= 3 else 2
