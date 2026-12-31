@@ -170,7 +170,7 @@ The downloaded program cannot show photos yet.
    They have to be JPG files with exactly these names. Landscape format fits best.
 2. Reload the page with Ctrl+F5 (Mac: Cmd+Shift+R).
 
-To go back, delete the files. They stay on your computer and are excluded from git.
+To show no photo again, delete the two files. Photos are never uploaded, git leaves them out, too.
 
 ### Without a Garmin sign-in
 
