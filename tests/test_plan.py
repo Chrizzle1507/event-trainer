@@ -129,6 +129,33 @@ class Distance(Case):
             db.delete_event(ev["id"])
 
 
+class EasyRuns(Case):
+    """Somebody who runs 45 minutes on a normal day is not sent out for 20."""
+
+    def test_worth_the_shoes(self) -> None:
+        for weeks_off in (0, 2):                                    # also if a break pressed the numbers down
+            self.setUp()
+            for w in range(1, 25):
+                if 4 < w <= 4 + weeks_off:
+                    continue
+                monday = Day.now - dt.timedelta(weeks=w)
+                self.activity(*((monday + dt.timedelta(days=d), "run", m / 5.2, m) for d, m in ((1, 45), (3, 42), (6, 95))))
+            ev = self.event(42.195, 17, goal=3 * 3600, weekday=6, cfg={**config(run=3, bike=1, strength=2, rest_days=2), "profile": {"created": Day.now.isoformat(), "goal": "time"}})
+            plan = coach.season(suggestions.draft_goal(ev))
+            for w in plan["weeks"]:
+                runs = [x for x in w["days"].values() if x["sport"] == "run"]
+                if w["phase"] == "Taper":
+                    continue
+                self.assertGreaterEqual(min(x["min"] for x in runs), 24 if w["recovery"] else 30, w["week"])
+                if not w["recovery"]:
+                    self.assertGreater(sum(x["min"] for x in runs), 165, w["week"])         # and the week is no smaller than usual
+            days = suggestions.build()["next_week"]
+            day = next(d for d in days if d["kind"] == "easy" and d["sport"] == "run")
+            db.set_override(day["date"], "run", "easy", "Easy run", "easy")                  # picked by hand: the same length
+            got = next(d for d in suggestions.build()["next_week"] if d["date"] == day["date"])
+            self.assertEqual((got["title"], got["detail"]["dur"]), ("Easy run", day["detail"]["dur"]))
+
+
 class Honest(Case):
     def test_card_and_watch_agree(self) -> None:
         self.train(12)

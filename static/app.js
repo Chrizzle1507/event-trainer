@@ -234,7 +234,17 @@ function arcSvg(id, value, text, name) {
 }
 const SPORT_NAME = { run: T`Running`, bike: T`Cycling`, swim: T`Swimming`, strength: T`Strength` };
 const FORM_WORD = { fresh: T`Fresh`, balanced: T`Balanced`, building: T`Building up`, overload: T`Very tired` };
-const gaugeCard = (title, body, big, sub, cls = "") => `<div class="panel gauge-card ${cls}"><h3>${title}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div></div>`;
+// every graphic leads to its details: `to` = the part of the analysis page "Load" it belongs to
+const cardLink = (to, cls, inner) => `<a class="panel gauge-card ${cls}" href="/analysis/load" onclick="return openLoad(event, '${to}')">${inner}</a>`;
+const gaugeCard = (title, body, big, sub, cls = "", to = "#formStats") => cardLink(to, cls, `<h3>${title}${ic("chev")}</h3>${body}<div class="g-value"><b>${big}</b><span class="muted">${sub}</span></div>`);
+let loadPart = null;
+function openLoad(e, part) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return true;
+  loadPart = part;
+  if (part === "#volumeChart") $("#metricToggle [data-metric=hours]").click();      // the card counts hours, so does the chart then
+  openPage("/analysis/load");
+  return false;
+}
 // form as one plain line over six weeks: dashed = fitness and fatigue are level, dot = today
 const FORM_DOT = { fresh: "--g-fresh", balanced: "--g-even", building: "--g-build", overload: "--g-tired" };
 function formLine(f) {
@@ -245,19 +255,19 @@ function formLine(f) {
     <path class="run" d="M${at(0)}${v.slice(1, -1).map((_, i) => `Q${at(i + 1)} ${mid(i + 1)}`).join("")}L${at(end)}"/><circle cx="${x(end)}" cy="${y(v[end]).toFixed(1)}" r="9" style="fill:var(${FORM_DOT[f.state]})"/></svg>
     <div class="form-ax"><span>${T`6 weeks ago`}</span><span>${T`today`}</span></div></div>`;
 }
-const formCard = f => gaugeCard("Form", formLine(f), FORM_WORD[f.state], f.week_ago == null ? signed(f.value) : T`${signed(f.value)}, a week ago ${signed(f.week_ago)}`, "form-card");
+const formCard = f => gaugeCard("Form", formLine(f), FORM_WORD[f.state], f.week_ago == null ? signed(f.value) : T`${signed(f.value)}, a week ago ${signed(f.week_ago)}`, "form-card", "#formChart");
 let gaugesKey = "";
 function renderGauges(h) {
   const key = JSON.stringify(h);
   if (key === gaugesKey) return;                      // same numbers: do not swing the needles again
   gaugesKey = key;
   const w = h.week, f = h.form, trained = h.days.filter(d => d.level).length, names = [T`Rest`, T`Easy`, T`Moderate`, T`Hard`];
-  $("#gauges").innerHTML = gaugeCard(T`Volume this week`, ringsSvg(w.rings), `${w.pct} %`, T`${num(w.done_h)} of ${num(w.total_h)} h`)
+  $("#gauges").innerHTML = gaugeCard(T`Volume this week`, ringsSvg(w.rings), `${w.pct} %`, T`${num(w.done_h)} of ${num(w.total_h)} h`, "", "#volumeChart")
     + (f ? formCard(f) : "")
-    + `<div class="panel gauge-card cal-card"><h3>${T`Last 12 weeks`}</h3><div class="cal" role="img" aria-label="${T`${trained} training days in the last 12 weeks`}">
+    + cardLink("#zoneBox", "cal-card", `<h3>${T`Last 12 weeks`}${ic("chev")}</h3><div class="cal" role="img" aria-label="${T`${trained} training days in the last 12 weeks`}">
         ${[T`Mon`, "", T`Wed`, "", T`Fri`, "", T`Sun`].map(d => `<span class="cal-day">${d}</span>`).join("")}${h.days.map(d => `<i class="l${d.level}${d.future ? " future" : ""}" title="${fmtDate(d.date)}: ${names[d.level]}${d.min ? `, ${d.min} min` : ""}"></i>`).join("")}</div>
         <div class="g-value"><b>${trained}</b><span class="muted">${T`training days`}</span></div>
-        <div class="cal-key">${[1, 2, 3].map(l => `<span><i class="l${l}"></i>${names[l]} <b>${h.days.filter(d => d.level === l).length}</b></span>`).join("")}</div></div>`;
+        <div class="cal-key">${[1, 2, 3].map(l => `<span><i class="l${l}"></i>${names[l]} <b>${h.days.filter(d => d.level === l).length}</b></span>`).join("")}</div>`);
 }
 function renderToday(s) {
   const t = s.today, g = s.goal, rest = t.kind === "rest", det = t.detail || {};
@@ -539,6 +549,7 @@ async function loadAnalyse() {
   else if (view === "load") {
     const [f, ins, vol] = await get("/api/form", "/api/insights", `/api/weekly?sport=${volSport}&weeks=${wcfg.weeks}&metric=${wcfg.metric}`);
     renderFormChart(f); renderZones(ins.zones); renderVolume(vol);
+    if (loadPart) { $(loadPart).closest(".panel, .stats").scrollIntoView({ block: "start" }); loadPart = null; }
   } else if (view === "nights") renderNights(await api("/api/nights"));
   else { const [pred, bests] = await get("/api/predictions?sport=run", "/api/bests?sport=run"); renderPredictions(pred); renderBests(bests); }
 }
@@ -653,7 +664,7 @@ async function showWeekDetail(index) {
     ${d.has_zones ? zoneBar(d.zone_pct) + zoneTrio(d.zone_pct[0] + d.zone_pct[1], d.zone_pct[2], d.zone_pct[3] + d.zone_pct[4]) : ""}</div>`;
 }
 segInit("#volSport", "s", v => { volSport = v; loadAnalyse(); });
-segInit("#metricToggle", "metric", v => { wcfg.metric = v; loadAnalyse(); });
+segInit("#metricToggle", "metric", v => { wcfg.metric = v; if (activeTab === "analyse") loadAnalyse(); });
 $("#horizon").onchange = e => { wcfg.weeks = +e.target.value; loadAnalyse(); };
 
 const FORM_EXPLAIN = `<details class="explain"><summary>${T`What do the values mean?`}</summary><div class="explain-body">

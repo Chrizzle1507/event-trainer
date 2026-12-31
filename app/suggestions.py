@@ -1057,6 +1057,8 @@ def build() -> dict[str, Any]:
                 # picked one of this week's own workouts by name → its real content
                 own = next((w for r in ("q1", "q2") if (k == "quality" or smart)
                             and (w := _workout(i, k, sp, r, tt)) and w["_title"] == tt), None)
+                if smart and not own and (k, sp) == ("easy", "run"):         # the easy run of this week under its plain name
+                    own = coach.plain_run(goal, ph, week_monday)
                 base = {x: own.get(x) for x in ("dur", "dist", "text", "exercises", "blocks", "fixed")} if own else _prescription(sp, k, tt, wctx)
                 detail = resize(_true_length(base, sp, k, tt, ctx), sp, k, tt, o.get("scale") or 1.0, ctx.get("paces"), ctx.get("ftp"))
             elif (past or d == today) and done:

@@ -16,6 +16,7 @@ import datetime as dt
 import functools
 import json
 import math
+import statistics
 from typing import Any, Callable
 
 from . import analytics, db, library, recovery
@@ -343,6 +344,7 @@ class _Season:
         # how long somebody can run without a walking break
         told = self.prof.get("nonstop")
         self.nonstop0 = float(told if told is not None else self.me.longest("run", self.start) or 0)
+        self.short = self.short_run()
         self.others = [e for e in db.get_events() if e["id"] != goal.get("id") and self.start <= dt.date.fromisoformat(e["date"]) < self.race]
 
     # ----- the frame -----
@@ -410,6 +412,8 @@ class _Season:
         for s in self.base:
             f = self.frac(i)
             target = max(self.base[s] + (self.top[s] - self.base[s]) * f, min(self.normal[s] * .95, self.top[s]) if s in self.peak else 0)
+            if s in self.peak and s not in easy:                    # never less than what the last weeks were like
+                target = max(target, min(self.me.level(s, mon), self.top[s]))
             can = allowed(self.me, s, mon)
             goal_long = self.long0[s] + (self.peak[s] - self.long0[s]) * min(1.0, f * 1.12) if s in self.peak else 0
             if s in self.peak:                                      # at least the long session of a normal week
@@ -537,6 +541,8 @@ class _Season:
         if not own:                                                 # running next to the bike stays easy
             return [self.item("run", "easy", min(60, max(20, load / n)), lambda m: run.easy(m)) for _k in range(n)]
         least = 15 if run.plain else 18
+        fair = self.short if load >= 100 and phase != "Taper" and not (c["easy"] or c["soft"] or run.plain) else 0
+        fair = max(least, fair * (.9 if c["rec"] else 1))            # an easy run that is worth putting the shoes on for
         if load / n < least - 1:
             n = max(min(2, n), int(load // least))
         steady = self.me.trained_weeks("run", mon, 60) >= 4 and load >= 80 and not c["easy"].get("run") and run.nonstop >= 35
@@ -577,13 +583,16 @@ class _Season:
         dose = min(80, max(38, 26 + .16 * load)) if steady else min(39, 15 + 3 * (4 + i // 3), load * .42)
         if c["rec"] or c["soft"] or phase == "Taper":
             dose = min(dose, 50) if dose > 50 else dose * .85
-        if steady and load - long < dose + 18 * max(0, n - 1 - len(hard)):
-            dose = max(35, load - long - 18 * max(0, n - 1 - len(hard)))
+        short = fair * max(0, n - 1 - len(hard))
+        most = max(load, min(load * 1.06, allowed(self.me, "run", mon), self.top["run"])) if fair > least else load       # a little more before the hard run shrinks
+        if steady and most - long < dose + short:
+            dose = max(35, most - long - short)
         for make in hard:
             out.append(self.item("run", "quality", dose, make))
         rest = n - len(out)
         if rest > 0:
-            each = max(least, min(68 if n < 6 else 60, (load - long - dose * len(hard)) / rest, long / 1.15 if n > 1 and phase != "Taper" else 99))
+            room = (allowed(self.me, "run", mon) - long - dose * len(hard)) / rest      # a bit more than planned is fine, more than allowed is not
+            each = max(least, min(fair, room), min(68 if n < 6 else 60, (load - long - dose * len(hard)) / rest, long / 1.15 if n > 1 and phase != "Taper" else 99))
             for k in range(rest):
                 share_k = 1.15 if rest > 1 and k == 0 and each >= 32 else .85 if rest > 1 and k == 1 and each >= 32 else 1
                 strides = 5 if k == 0 and steady and not run.plain and each >= 32 and not c["rec"] and len(hard) < 2 else 0
@@ -602,6 +611,15 @@ class _Season:
         grow = min(1.0, i / max(4, self.build_n - 1))
         most = 10 + 10 * grow if self.km < 8 else 10 + 20 * grow if self.km < 15 else 12 + 33 * grow if self.km < 30 else 15 + 45 * grow
         return min(most, max(8, run.nonstop), max(8, .25 * c["load"].get("run", 60)))
+
+    def short_run(self) -> float:
+        """The least minutes of an easy run: a good part of what this person usually runs on a normal day."""
+        weeks: dict[dt.date, list[float]] = collections.defaultdict(list)
+        for s in sessions():
+            if s["sport"] == "run" and s["min"] >= 10 and self.me.now - 8 * WEEK <= s["day"]:
+                weeks[monday(s["day"])].append(s["min"])
+        usual = [m for ms in weeks.values() for m in sorted(ms)[:-1]]            # all but the longest of each week
+        return min(40.0, .8 * statistics.median(usual)) if len(usual) >= 4 else 0.0
 
     def recent_runs(self) -> float:
         first = self.start - 6 * WEEK
@@ -833,6 +851,12 @@ def find(week: dict[str, Any], wd: int, kind: str, sport: str, title: str | None
         return own
     same = [x for x in pool if x["kind"] == kind and x["sport"] == sport]
     return same[min(nth, len(same) - 1)] if same else None
+
+
+def plain_run(goal: dict[str, Any], week: dict[str, Any], mon: dt.date) -> dict[str, Any] | None:
+    """The easy run of a week without any extras, for a day on which the athlete asked for just that."""
+    s, x = season(goal).get("season"), find(week, -1, "easy", "run")
+    return detail(Runner(s.p, s.plain(mon), 99).easy(x["min"])) if s and x else None
 
 
 def detail(x: Session) -> dict[str, Any]:
