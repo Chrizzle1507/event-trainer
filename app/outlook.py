@@ -77,7 +77,11 @@ def _peak(plan: dict[str, Any], sport: str) -> tuple[float, float]:
     """(minutes, or metres in the water, of the biggest week; the longest session) from now to the race."""
     me = plan["season"].me
     weeks = [me.week(sport, dt.date.fromisoformat(w["start"])) for w in plan["weeks"] if not w["is_race_week"]]
-    return max((w[0] for w in weeks), default=0), max((w[1] for w in weeks), default=0)
+    long = max((w[1] for w in weeks), default=0)
+    if sport == "run" and plan["season"].sport == "run":          # km count, a long run with race pace takes fewer minutes for them
+        easy = sum(plan["season"].p["easy"]) / 2 / 60
+        long = max([long] + [w["long_km"] * easy for w in plan["weeks"] if w["long_km"] and w["long_sport"] == "run" and w["start"] >= me.now.isoformat()])
+    return max((w[0] for w in weeks), default=0), long
 
 
 def _race_day(s: Any, v: float, before: float, good: float, load: float, long: float) -> tuple[float, float]:
@@ -105,7 +109,7 @@ def run_forecast(plan: dict[str, Any]) -> dict[str, Any]:
     good = sum(1 for w in _weeks_on(plan) if not w["recovery"])
     fast, slow = _race_day(s, v, s.fit["before"], good, *_peak(plan, "run"))
     now = coach.predict(me, s.km, v, me.longest("run", me.now) * 60 / e, me.level("run", me.now) * 60 / e)
-    return {"now": now, "fast": fast, "slow": slow, "guess": s.p["source"] != "race"}
+    return {"now": now, "fast": fast, "slow": slow, "guess": s.p["source"] != "race", "fine": s.sport == "run" and s.p["source"] == "race"}
 
 
 def _level(want: float, f: dict[str, Any], sport: str) -> str:
@@ -148,7 +152,7 @@ def track(plan: dict[str, Any], weeks: int = 12) -> dict[str, Any] | None:
     for a, b in zip(out[:-4], out[1:-4]):
         before = b["level"] if a["level"] == b["level"] else before
     mid = lambda x: (x["fast"] + x["slow"]) / 2
-    res = {"goal": want, "line": out, "now": [_round(f["fast"]), _round(f["slow"])], "then": [_round(was["fast"]), _round(was["slow"])] if len(out) > 4 else None,
+    res = {"goal": want, "line": out, "now": [_round(f["fast"], True), _round(f["slow"], True)], "then": [_round(was["fast"], True), _round(was["slow"], True)] if len(out) > 4 else None,
            "faster_s": round(mid(was) - mid(out[-1])) if len(out) > 4 else None, "level": steady or out[-1]["level"]}
     if want:
         res["verdict"] = LEVEL[res["level"]]
@@ -200,13 +204,14 @@ def forecast(plan: dict[str, Any]) -> dict[str, Any] | None:
     return {"now": total[0], "fast": total[1], "slow": total[2], "legs": legs, "change": change, "guess": True, "all": len(legs) == 3}
 
 
-def _round(sec: float) -> str:
-    step = 30 if sec < 3600 else 60 if sec < 3 * 3600 else 300
+def _round(sec: float, fine: bool = False) -> str:
+    """fine = for a range that already says how unsure it is: whole minutes, otherwise progress would stay hidden."""
+    step = 30 if sec < 3600 else 60 if fine or sec < 3 * 3600 else 300
     return hms(step * round(sec / step))
 
 
 def between(f: dict[str, Any]) -> Any:
-    a, b = _round(f["fast"]), _round(f["slow"])
+    a, b = (_round(f[k], f.get("fine", False)) for k in ("fast", "slow"))
     return a if a == b else tr("{a} to {b}", a=a, b=b)
 
 

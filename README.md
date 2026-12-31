@@ -30,6 +30,7 @@ The interface speaks English and German (switch it in the settings).
 - **Planned towards the race**: tempo runs and intervals of the coming weeks get faster step by step, as much as your
   goal needs and as is realistic. A 5 km test run now and then shows where you stand, before a half marathon
   or marathon a 10 km test as well
+- **No three very long runs in a row** before a marathon, the middle one is shorter
 - **More from the build phase on**: start with three runs and add an easy one later, or leave out a rest day, if you like
 - **Without an event**: pick a focus (raise bike FTP, run faster, all-round fitness). A session gets harder
   only after you have completed the last one

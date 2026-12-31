@@ -523,7 +523,9 @@ def _durability(dkm: float, longest_km: float, assume_endurance: bool = False,
     Three parts: (a) a small physiological fade that grows with distance,
     (b) an ENDURANCE-SHORTFALL penalty — your recent longest run vs ~72 % of the
     race, and (c) a VOLUME penalty — recent weekly km vs ~1.3× the race distance
-    (≈55 km for a marathon). Short-distance speed alone overstates a marathon.
+    (≈55 km for a marathon). More than that still helps, a little less with every km: in Vickers & Vertosick
+    (2016) 16 km more a week go with about 1.7 % more marathon speed at the same time over shorter distances,
+    counted here from the biggest week. Short-distance speed alone overstates a marathon.
     `assume_endurance` drops (b)+(c) — the training-goal projection assumes the
     plan builds long runs and volume."""
     if dkm < 15:
@@ -537,6 +539,7 @@ def _durability(dkm: float, longest_km: float, assume_endurance: bool = False,
     pen = 0.13 * (1.0 - cov) * w
     if weekly_km is not None:
         pen += 0.10 * max(0.0, 1.0 - weekly_km / (1.3 * dkm)) * w
+        pen -= 0.03 * (1 - math.exp(-max(0.0, weekly_km - 1.3 * dkm) / (.83 * dkm))) * w
     return 1.0 + base + pen
 
 

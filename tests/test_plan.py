@@ -7,7 +7,7 @@ from unittest import mock
 
 from tests.base import Case, Day, config, real_date
 
-from app import main, athlete, coach, db, garmin_sync, i18n, insights, outlook, recovery, suggestions, trend
+from app import main, analytics, athlete, coach, db, garmin_sync, i18n, insights, outlook, recovery, suggestions, trend
 
 HARD = ("quality", "long", "opener", "brick")
 
@@ -642,6 +642,37 @@ class Form(Case):
                 small = suggestions.resize(det, "run", "long", x["title"], .85, None, None)
                 self.assertIn("10 km as fast", str(small["text"]))
             db.delete_event(ev["id"])
+
+    def test_never_three_very_long_runs_in_a_row(self) -> None:
+        """Before a marathon, for slow and fast runners, with three to five runs. The last long run keeps its length."""
+        shorter = 0
+        for easy, runs, load in ((5.0, 3, 42), (5.0, 4, 55), (5.6, 4, 45), (6.3, 4, 40), (4.6, 5, 70), (7.0, 3, 32), (4.3, 6, 100)):
+            for weeks in (14, 18, 24):
+                self.setUp()
+                for w in range(16):
+                    for d in (1, 3, 6, 4, 0)[:runs]:
+                        km = load * (.4 if d == 6 else .6 / (runs - 1))
+                        self.activity((Day.now - dt.timedelta(weeks=w, days=7 - d), "run", km, km * easy))
+                self.event(42.195, weeks, cfg=config(run=runs, strength=1), goal=round(42.195 * 60 * easy * .9))
+                ws = coach.season(suggestions._goal())["weeks"]
+                long = [next((x for x in w["days"].values() if x["kind"] == "long" and x["sport"] == "run"), None) for w in ws]
+                big = [bool(x) and (x["km"] >= 29.6 or x["min"] >= 151) for x in long]
+                self.assertFalse(any(all(big[i:i + 3]) for i in range(len(big))), (easy, runs, weeks, [round(x["km"]) if x else 0 for x in long]))
+                told = [i for i, w in enumerate(ws) if any("shorter this week on purpose" in str(x) for x in w["why"])]
+                for i in told:
+                    self.assertTrue(not i or long[i]["km"] < long[i - 1]["km"])
+                    self.assertGreater(long[i + 1]["km"], long[i]["km"])
+                shorter += len(told)
+        self.assertGreater(shorter, 5)
+
+    def test_more_running_makes_the_forecast_faster(self) -> None:
+        f = lambda km: analytics._durability(42.195, 32, weekly_km=km)
+        steps = [f(k) - f(k + 10) for k in range(20, 120, 10)]
+        self.assertTrue(all(x > 0 for x in steps))                  # every km counts
+        self.assertTrue(all(a >= b - 1e-9 for a, b in zip(steps, steps[1:])))       # but less and less
+        self.assertAlmostEqual(f(55) - f(71), .011, delta=.004)
+        self.assertGreater(f(200), 1.0)
+        self.assertEqual(analytics._durability(10, 15, weekly_km=90), 1.0)
 
     def test_one_more_run_from_the_build_phase_on(self) -> None:
         """An easy run more and a rest day less, only in the build and peak phase. The hard sessions stay the same."""

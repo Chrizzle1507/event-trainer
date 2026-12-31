@@ -75,6 +75,8 @@ These are decisions of the maintainer. Do not change them without asking.
   test run belongs into every second recovery week. Before a half marathon or marathon the last one is 10 km on the day
   of the long run (`trial10`), with only easy riding before it. Test changes here on real recordings and with several cycles of
   training and breaks, not only on one made-up runner.
+- The maintainer's rule for every marathon plan: never 30 km (or two and a half hours) on three weekends in a row. The middle
+  one is shorter (`breather`). No exceptions.
 - `config["build"]` = {"run": 1, "rest": -1}: from the build phase to the peak an easy run more and a rest day less, the taper
   goes back. Nothing else changes: the same hard sessions on the same days. Each week carries its set-up in `counts`.
 - Sleep, resting heart rate and HRV are optional, off by default and only shown. They must not influence the plan.

@@ -332,6 +332,7 @@ class _Season:
         # a usual week before a break or a lazy month. Beginners get to a small regular week first, too
         self.normal = {s: max(self.me.usual(s, self.start), 1.8 * FLOOR[s]) for s in ("run", "bike", "swim")}
         self.habit: dict[int, tuple] = {}
+        self.long_easy: dict[dt.date, float] = {}                   # Monday → minutes the long run of that week would take at an easy pace
         self.sunday: tuple | None = None
         roof = max(self.caps)
         for s in ("run", "bike", "swim"):
@@ -405,6 +406,21 @@ class _Season:
         mon = self.start + i * WEEK
         near = any(abs((dt.date.fromisoformat(e["date"]) - mon).days) <= 24 for e in self.others)
         return self.easier(i) and (self.build_n - i) % 8 == 4 and load >= 90 and self.sport == "run" and not near and not self.prof.get("slow") and not self.prof.get("hurt")
+
+    def breather(self, i: int, long: float, run: Runner) -> float | None:
+        """Before a marathon nobody runs 30 km or two and a half hours on three weekends in a row. The middle one of the three
+        weeks between two easier ones gets shorter, so the last one keeps its length. And whenever two were that long, planned
+        or really run, the next one is shorter, too."""
+        big = min(150.0, 30 * run.e / 60) - 1
+        if self.sport != "run" or self.km < 30 or long < big:
+            return None
+
+        def was_big(k: int) -> bool:
+            mon = self.start + k * WEEK
+            ran = self.me.week("run", mon)[1]                       # race pace takes fewer minutes for the same km
+            return max(ran / .95 if mon < self.me.now else ran, self.long_easy.get(mon, 0)) >= big
+        middle = (self.build_n - i) % 4 == 2 and not self.prof.get("slow")
+        return min(.78 * long, big - 10) if was_big(i - 1) and (middle or was_big(i - 2)) else None
 
     def trial10(self, i: int, long: float, run: Runner) -> float:
         """Easy minutes around a 10 km test, 0 = no such test. Before a half marathon or marathon the last test is longer and
@@ -530,6 +546,8 @@ class _Season:
         if race_week:
             rows[self.race.weekday()] = ("race", "multi" if self.sport == "tri" else self.sport, self.goal.get("name") or "", "hard")
         longest = next((x for x in days.values() if x["kind"] == "long" and x["sport"] == self.main()), None) or next((x for x in days.values() if x["kind"] == "long"), None)
+        if longest and longest["sport"] == "run" and mon >= self.me.now:
+            self.long_easy[mon] = longest["km"] * runner.e / 60
         return {"start": mon.isoformat(), "week": i + 1, "is_race_week": race_week, "recovery": rec, "note": "", "phase": phase, "scale": 1.0, "rel": self.frac(i),
                 "long_km": round(longest["km"]) if longest else None, "long_sport": longest["sport"] if longest else self.main(), "long_min": round(longest["min"]) if longest else 0,
                 "deload": rec, "week_no": i + 1, "total": self.total, "race_wd": self.race.weekday() if race_week else None,
@@ -567,6 +585,8 @@ class _Season:
                 out.append(tr("You come back from an injury or illness, so the first three weeks stay easy. If something hurts, stop and have it looked at."))
         elif ctx["soft"]:
             out.append(tr("Last week was much shorter than planned. This one is a bit easier, nothing has to be caught up."))
+        if ctx.get("breather"):
+            out.append(tr("The long run is shorter this week on purpose. Three very long ones in a row would make you tired, not faster."))
         if self.more_now(i) and not (i and self.more_now(i - 1)):
             out.append(tr("From this week on you run {n} times a week, as you have set it. What is added is easy. Rest days a week: {r}.", n=self.n["run"], r=self.rest_days))
         if walks and i % 4 == 0:
@@ -637,6 +657,8 @@ class _Season:
             if around:
                 out.append(self.item("run", "long", around + run.p["P10"] / 6, lambda m: run.trial10(around)))
             else:
+                if less := self.breather(i, minutes, run):
+                    minutes, style, c["breather"] = less, "easy", True
                 out.append(self.item("run", "long", max(20, minutes), lambda m: run.long(m, style, share)))
         hard = hard[: max(0, n - len(out))]
         dose = min(80, max(38, 26 + .16 * load)) if steady else min(39, 15 + 3 * (4 + i // 3), load * .42)
