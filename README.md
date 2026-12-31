@@ -163,8 +163,14 @@ Every page has its own address for bookmarks, for example <http://127.0.0.1:8771
 
 ### Your own photos
 
-The start page and the end of the plan can show a photo. Save yours as `static/photo-start.jpg`
-and `static/photo-finish.jpg` and reload the page. Both files are excluded from git.
+The start page and the end of the plan can show a photo. This works if you run the app from the folder with Python.
+The downloaded program cannot show photos yet.
+
+1. Save your photos in the folder `static` as `photo-start.jpg` (start page) and `photo-finish.jpg` (end of the plan).
+   They have to be JPG files with exactly these names. Landscape format fits best.
+2. Reload the page with Ctrl+F5 (Mac: Cmd+Shift+R).
+
+To go back, delete the files. They stay on your computer and are excluded from git.
 
 ### Without a Garmin sign-in
 
@@ -177,9 +183,16 @@ Export your activity list as CSV in Garmin Connect and enter the folder under
 
 ## Privacy
 
-- Your data is stored in `data/trainer.db` on your computer. The `data/` folder is excluded from git.
+- Your data is stored on your computer, in the file `trainer.db`. The folder depends on how you start the app:
+
+  | You use | Folder |
+  | --- | --- |
+  | The program on Windows | `%LOCALAPPDATA%\Event TRAINer` |
+  | The program on a Mac | `Library/Application Support/Event TRAINer` in your home folder |
+  | The folder with Python | `data` inside the app folder, excluded from git |
+
 - Sleep, resting heart rate and HRV are only loaded if you switch that on. After switching it off you can delete them.
-- Your Garmin password is used once to sign in and is not stored. A session token is kept in `data/.garmin_token/`.
+- Your Garmin password is used once to sign in and is not stored. A session token is kept in `.garmin_token` in the same folder.
 - The page loads fonts from Google, Chart.js from jsDelivr, Leaflet from unpkg and map tiles from
   OpenStreetMap. These services see your IP address, and the tile server sees which map area you look at.
 - The app has no login of its own. Keep it on `127.0.0.1` and do not expose it to the internet. It only answers under
