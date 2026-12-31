@@ -317,6 +317,11 @@ class _Season:
         want = {k: int(v or 0) for k, v in (self.cfg.get("sessions") or {}).items()}
         self.n = {s: want.get(s, 0) for s in ("run", "bike", "swim", "strength")}
         self.rest_days = max(1, min(5, int(self.cfg.get("rest_days") or 1)))
+        # what changes from the build phase on: {"run": one or two easy runs more, "rest": -1 = a rest day less}
+        change = self.cfg.get("build") or {}
+        self.more = max(0, min(2, int(change.get("run") or 0), 7 - self.n["run"])) if self.sport == "run" else 0
+        self.usual_week = (self.n, self.rest_days)
+        self.build_week = ({**self.n, "run": self.n["run"] + self.more}, max(1, self.rest_days + max(-1, min(0, int(change.get("rest") or 0)))) if self.sport == "run" else self.rest_days)
         self.long_day = int(self.cfg.get("long_day", 6))
         self.timed = bool(goal.get("goal_time_s")) and self.prof.get("goal") != "finish"
         self.total = max(1, (self.race - self.start).days // 7 + 1)
@@ -349,6 +354,7 @@ class _Season:
             for s in self.top:
                 if hours > roof_h:
                     self.top[s] = max(self.base[s], self.top[s] * roof_h / hours, min(self.top[s], need[s] * 1.05 / SHARE[min(7, self.n[s])]))
+        self.tops = (self.top, {**self.top, "run": self.top["run"] + 45 * self.more} if self.more and "run" in self.top else self.top)     # a short run more
         # how long somebody can run without a walking break
         told = self.prof.get("nonstop")
         self.nonstop0 = float(told if told is not None else self.me.longest("run", self.start) or 0)
@@ -364,6 +370,10 @@ class _Season:
         if i >= self.build_n - peak:
             return "Peak"
         return "Base" if i < round((self.build_n - peak) * .45) else "Build"
+
+    def more_now(self, i: int) -> bool:
+        """The weeks with the bigger set-up. The taper goes back to the usual one, it is there to get fresh."""
+        return self.build_week != self.usual_week and self.phase(i) in ("Build", "Peak")
 
     def easier(self, i: int) -> bool:
         every = 3 if self.prof.get("slow") else 4
@@ -424,11 +434,14 @@ class _Season:
         if self.race < dt.date.today():
             return {"error": tr("The event is over.")}
         weeks = [self.week(i) for i in range(self.total)]
+        (self.n, self.rest_days), self.top = self.usual_week, self.tops[0]
         phases = {x.lower(): sum(1 for w in weeks if w["phase"] == x) for x in ("Base", "Build", "Peak", "Taper")}
         return {"weeks": weeks, "weeks_total": self.total, "phases": phases, "season": self}
 
     def week(self, i: int) -> dict[str, Any]:
         mon, phase, race_week = self.start + i * WEEK, self.phase(i), i == self.total - 1
+        self.n, self.rest_days = self.build_week if self.more_now(i) else self.usual_week
+        self.top = self.tops[self.more_now(i)]
         easy, soft, why = {}, False, []
         for s in self.base:
             off, back = self.me.off(s, mon)
@@ -469,7 +482,7 @@ class _Season:
                 load[s], long[s] = min(load[s], max(x[0] for x in before) * cut), max(x[1] for x in before) * cut_long
         if self.taper == 0 and i == self.total - 2:                 # short races: only a slightly shorter week before
             load, long = {s: v * .85 for s, v in load.items()}, {s: v * .75 for s, v in long.items()}
-        ctx = {"i": i, "mon": mon, "phase": phase, "rec": rec, "easy": easy, "soft": soft, "load": load, "long": long, "f": self.frac(i)}
+        ctx = {"i": i, "mon": mon, "phase": phase, "rec": rec, "easy": easy, "soft": soft, "load": load, "long": long, "f": self.frac(i), "extra": self.more_now(i) and self.more}
         runner = self.runner = Runner({**paces(self.me, self.goal, self.gain(i), fit=self.fit), "easy": self.p["easy"]}, self.plain(mon), self.nonstop(i, mon))
         rider = Rider(self.ftp, self.sure, self.me.ride_speed())
         if race_week:
@@ -521,7 +534,8 @@ class _Season:
                 "long_km": round(longest["km"]) if longest else None, "long_sport": longest["sport"] if longest else self.main(), "long_min": round(longest["min"]) if longest else 0,
                 "deload": rec, "week_no": i + 1, "total": self.total, "race_wd": self.race.weekday() if race_week else None,
                 "runs": sum(1 for x in [*days.values(), *seconds.values()] if x["sport"] == "run"), "ramp_start": False, "ramp_week": None, "easy": list(easy), "why": why,
-                "rows": {wd: rows.get(wd, REST) for wd in range(7)}, "days": days, "seconds": seconds, "left": [x["sport"] for x in left], "smart": True}
+                "rows": {wd: rows.get(wd, REST) for wd in range(7)}, "days": days, "seconds": seconds, "left": [x["sport"] for x in left], "smart": True,
+                "counts": {"sessions": dict(self.n), "rest_days": self.rest_days}}
 
     def main(self) -> str:
         return "bike" if self.sport == "tri" and self.n["bike"] else "run" if self.sport == "tri" else self.sport
@@ -553,6 +567,8 @@ class _Season:
                 out.append(tr("You come back from an injury or illness, so the first three weeks stay easy. If something hurts, stop and have it looked at."))
         elif ctx["soft"]:
             out.append(tr("Last week was much shorter than planned. This one is a bit easier, nothing has to be caught up."))
+        if self.more_now(i) and not (i and self.more_now(i - 1)):
+            out.append(tr("From this week on you run {n} times a week, as you have set it. What is added is easy. Rest days a week: {r}.", n=self.n["run"], r=self.rest_days))
         if walks and i % 4 == 0:
             out.append(tr("Walking breaks let you stay out longer without overloading knees and tendons. They get shorter from month to month."))
         if race_note:
@@ -592,7 +608,7 @@ class _Season:
         tri = self.sport == "tri"
         style, share, test, around = "easy", .25, False, 0.0
         if steady and not run.plain:
-            two = n >= 4 and load >= 230 and phase in ("Build", "Peak") and self.timed and not (c["rec"] or c["soft"] or self.prof.get("slow") or tri)
+            two = n - (self.more if self.more_now(i) else 0) >= 4 and load >= 230 and phase in ("Build", "Peak") and self.timed and not (c["rec"] or c["soft"] or self.prof.get("slow") or tri)
             if not c["rec"] or load >= 150:
                 hard = self.run_quality(c, run, 2 if two else 1, load)
             if n == 2 and not self.timed and i % 2:
@@ -638,6 +654,8 @@ class _Season:
             room = (allowed(self.me, "run", mon) - long - dose * len(hard)) / rest      # a bit more than planned is fine, more than allowed is not
             each = max(least, min(fair, room), min(68 if n < 6 else 60, (load - long - dose * len(hard)) / rest, long / 1.15 if n > 1 and phase != "Taper" else 99))
             for k in range(rest):
+                if c.get("extra") and k == rest - 1 and each > 45:   # the run that was added stays short, it is often the day before the long one
+                    each = 45
                 share_k = 1.15 if rest > 1 and k == 0 and each >= 32 else .85 if rest > 1 and k == 1 and each >= 32 else 1
                 strides = 5 if k == 0 and steady and not run.plain and each >= 32 and not c["rec"] and len(hard) < 2 else 0
                 out.append(self.item("run", "easy", 5 * round(each * share_k / 5) if each >= 20 else each, lambda m, s=strides: run.easy(m, s)))
@@ -711,7 +729,7 @@ class _Season:
         if self.sport == "run":                                     # with few runs a hard ride spares the legs and still builds the engine
             out = [self.item("bike", "endurance", max(30, min(75, load / n)), lambda m: ride.easy(m)) for _ in range(n)]
             fit = self.me.trained_weeks("bike", mon, 40) >= 4 and self.me.trained_weeks("run", mon, 60) >= 4 and not c["easy"]
-            if fit and self.n["run"] <= 3 and phase != "Taper" and not self.prof.get("slow"):
+            if fit and self.usual_week[0]["run"] <= 3 and phase != "Taper" and not self.prof.get("slow"):
                 make = {"Base": (lambda m: ride.sweetspot(min((m - 25) * .78, 36), i),), "Build": (lambda m: ride.threshold(min((m - 25) * .7, 30), i), lambda m: ride.vo2(min((m - 25) * .5, 20), i)),
                         "Peak": (lambda m: ride.sweetspot(min((m - 25) * .78, 36), i),)}[phase]
                 if not c.get("test"):                               # fresh legs for the 10 km at the end of the week

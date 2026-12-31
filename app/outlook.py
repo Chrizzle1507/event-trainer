@@ -392,7 +392,7 @@ def notes(plan: dict[str, Any], weeks: list[dict[str, Any]]) -> list[dict[str, A
             add("swim", tr("You need to swim {m} m in open water. Learn the crawl with a coach or in a course now, that is the part that decides whether you can start.", m=round(swim_m)))
         else:
             add("water", tr("Swim in open water with your wetsuit at least three times before the race, never alone."))
-    if s.sport == "run" and s.n["run"] and s.n["run"] < (4 if km >= 30 else 3 if km >= 8 else 2):
+    if s.sport == "run" and s.n["run"] and s.n["run"] + s.more < (4 if km >= 30 else 3 if km >= 8 else 2):
         add("runs", tr("{runs} runs a week get you to the finish, but for {race} one more short easy run would make the training easier on the legs.", runs=s.n["run"], race=name(s.goal))
             if s.n["run"] > 1 else tr("One run a week is hardly enough to improve. Two or three short ones do more than one long one."))
     roof = max(s.caps)
@@ -587,4 +587,4 @@ def setup(sport: str, km: float, seconds: float | None, config: dict[str, Any] |
     parts = ("swim", "bike", "run") if sport == "tri" else (sport,)
     n = {k: int(week["sessions"].get(k) or 0) for k in ("run", "bike", "swim", "strength")}
     n.update({k: max(1, n[k]) for k in parts})                  # nobody gets ready for a race without its sport
-    return {"sessions": n, "rest_days": max(1, int(week.get("rest_days") or 1)), "long_day": int(long_day), "profile": prof}
+    return {"sessions": n, "rest_days": max(1, int(week.get("rest_days") or 1)), "long_day": int(long_day), "profile": prof, **({"build": week["build"]} if week.get("build") else {})}

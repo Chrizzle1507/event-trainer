@@ -1183,6 +1183,9 @@ function cfgEditorHTML(cfg, opts = {}) {
     + row("run", T`Runs`, 0, 7, s.run ?? 2) + row("bike", T`Cycling`, 0, 6, s.bike ?? 2) + row("swim", T`Swimming`, 0, 5, s.swim ?? 1)
     + row("strength", T`Strength`, 0, 2, Math.min(2, s.strength ?? 1)) + row("rest", T`Rest days`, 1, 5, cfg.rest_days ?? 1)
     + `<label class="cfg-row">${T`Day of the long session`}<select data-cfg="long_day">${options(DAYS.map((d, i) => [i, d]).slice(opts.focus ? 5 : 0), cfg.long_day ?? 6)}</select></label>`
+    + (opts.build ? `<div class="cfg-note"><b>${T`From the build phase on`}</b><div class="wiz-days">
+        <label>${T`Runs`}<select data-cfg="build_run">${options([[0, T`as before`], [1, T`one more, easy`], [2, T`two more, easy`]], cfg.build?.run || 0)}</select></label>
+        <label>${T`Rest days`}<select data-cfg="build_rest">${options([[0, T`as before`], [-1, T`one less`]], cfg.build?.rest || 0)}</select></label></div></div>` : "")
     + (days ? `<div class="cfg-note"><b>${T`Time per day`}</b><div class="wiz-days">${DAYS.map((d, i) => `<label>${d}<select data-cfgday="${i}">${options(DAY_MIN.map(m => [m, minText(m)]), days[i] || 0)}</select></label>`).join("")}</div></div>` : "")
     + (opts.focus ? `<div class="cfg-cap" data-cap>${capacityText(cfg)}</div>` : "")
     + `<div class="cfg-note muted" data-note>${opts.focus ? focusText(cfg) : T`The number of hard sessions follows from your goal, your level and the number of sessions. Strength once a week means one full-body session of at least 45 min. Twice adds a short core session as an extra on a training day, which you may skip.`}</div>`;
@@ -1214,6 +1217,7 @@ function readCfg(container) {
   const cfg = { sessions: { run: +g("run"), bike: +g("bike"), swim: +g("swim"), strength: +g("strength") },
                 rest_days: +g("rest"), long_day: +(g("long_day") ?? 6) };
   if (g("focus")) cfg.focus = g("focus");
+  if (g("build_run") !== null) cfg.build = { run: +g("build_run"), rest: +g("build_rest") };
   const days = $$("[data-cfgday]", container);
   if (days.length) cfg.profile = { days: Object.fromEntries(days.map(el => [el.dataset.cfgday, +el.value])) };
   return cfg;
@@ -1485,7 +1489,7 @@ async function showPlan(id) {
     ${checksHTML(p.checks, ev.id)}
     ${racePrepHTML(p.race_prep, false)}
     <details class="fold"><summary>${T`Set up your training week`}</summary>
-      <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {})}</div>
+      <div id="evCfgEditor" class="cfg-grid">${cfgEditorHTML(ev.config || {}, { build: ev.sport === "run" })}</div>
       <div><button onclick="saveEventCfg(${ev.id})">${T`Save and replan`}</button><span id="evCfgMsg" class="msg inline"></span></div></details>
     <div class="line" id="line"><div class="rail" aria-hidden="true"><span class="rail-ride"></span><div class="loco"><img class="daylight" src="/static/loco.svg?v=50" alt="" /><img class="night" src="/static/loco-dark.svg?v=50" alt="" /></div></div>${line}
       <div class="terminus${I18N.photos.finish ? "" : " slim"}">${I18N.photos.finish ? `<img src="/static/photo-finish.jpg?v=50" alt="" />` : ""}<div class="cap"><h2>${esc(ev.name)}</h2><p>${fmtDate(ev.date)}${ev.goal_time_s ? `, ${fmtHMS(ev.goal_time_s)}` : ""}</p></div></div></div>

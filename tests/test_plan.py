@@ -643,6 +643,45 @@ class Form(Case):
                 self.assertIn("10 km as fast", str(small["text"]))
             db.delete_event(ev["id"])
 
+    def test_one_more_run_from_the_build_phase_on(self) -> None:
+        """An easy run more and a rest day less, only in the build and peak phase. The hard sessions stay the same."""
+        for w in range(1, 17):
+            for d, km in ((1, 9), (3, 9), (6, 18)):
+                self.activity((Day.now - dt.timedelta(weeks=w - 1, days=7 - d), "run", km, km * 5.2))
+        base = {**config(run=3, bike=1, strength=2), "rest_days": 2}
+        base["profile"] = {**(base.get("profile") or {}), "created": Day.now.isoformat(), "goal": "time"}
+        ev = self.event(42.195, 18, cfg=base, goal=3.2 * 3600)
+        before = coach.season(suggestions._goal())["weeks"]
+        main.update_event_config(ev["id"], {**base, "build": {"run": 1, "rest": -1}})
+        after = coach.season(suggestions._goal())["weeks"]
+        hard = lambda w: [(d, x["kind"], str(x["title"])) for d, x in sorted(w["days"].items()) if x["kind"] in ("quality", "long")]
+        for old, new in zip(before, after):
+            more = new["phase"] in ("Build", "Peak")
+            self.assertEqual(new["runs"], old["runs"] + more, (new["week"], new["phase"]))
+            self.assertEqual(new["counts"]["rest_days"], 1 if more else 2)
+            self.assertEqual(hard(new), hard(old), new["week"])
+            self.assertTrue(any(x["sport"] == "strength" and x["min"] >= 45 for x in new["days"].values()) or new["phase"] == "Taper")
+            if more:
+                self.assertEqual(len(new["days"]), 6)
+                self.assertLessEqual(min(x["min"] for x in new["days"].values() if x["sport"] == "run" and x["kind"] == "easy"), 46)
+        told = [w["week"] for w in after if any("4 times a week" in str(x) for x in w["why"])]
+        self.assertEqual(told, [next(w["week"] for w in after if w["phase"] == "Build")])
+        # the same set-up counts when a week is reshuffled, and a form without the new fields does not delete it
+        build = next(w for w in after if w["phase"] == "Build")
+        start = dt.date.fromisoformat(build["start"])
+        for w in range(1, (start - Day.now).days // 7 + 1):
+            for d, km in ((1, 9), (3, 9), (4, 8), (6, 21)):
+                self.activity((start - dt.timedelta(weeks=w) + dt.timedelta(days=d), "run", km, km * 5.2))
+        self.day(start)
+        suggestions.rebalance_week(build["start"])
+        week = suggestions.build()["week"]
+        self.assertEqual(sum(1 for d in week if d["kind"] == "rest"), 1)
+        self.assertEqual(sum(1 for d in week if d["sport"] == "run" and d["kind"] != "rest"), 4)
+        self.assertEqual(main.update_event_config(ev["id"], base)["config"]["build"], {"run": 1, "rest": -1})
+        for odd in ({"run": 9, "rest": -9}, {"run": -3, "rest": 4}, {}, None):
+            main.update_event_config(ev["id"], {**base, "build": odd})
+            self.assertFalse(suggestions.plan_overview(ev["id"]).get("error"))
+
     def test_slow_or_little_running_keeps_the_short_test(self) -> None:
         self.train(16)
         self.event(42.195, 18, goal=5.2 * 3600)

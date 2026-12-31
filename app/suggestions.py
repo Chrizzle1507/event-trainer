@@ -119,7 +119,7 @@ def _adopt(goal: dict[str, Any]) -> dict[str, Any]:
 
 def _week_cfg(cfg: dict[str, Any], ph: dict[str, Any] | None) -> dict[str, Any]:
     """The configuration of the week described by `ph` (a focus week)."""
-    return focus.week_config(cfg, ph) if ph and ph.get("focus") else _cfg_for_week(cfg)
+    return focus.week_config(cfg, ph) if ph and ph.get("focus") else _cfg_for_week({**cfg, **((ph or {}).get("counts") or {})})
 
 
 def _cfg_for_week(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -526,7 +526,7 @@ def rebalance_week(week_monday: str | None = None, anchor_date: str | None = Non
     sec_plan = ({wd: (x["kind"], x["sport"], x["title"], x["intensity"]) for wd, x in ph["seconds"].items()} if smart
                 else _planned_seconds(template, n_strength, race_week))
     day_sum = _day_summary(16)
-    rest_budget = max(1, int(cfg.get("rest_days", 1)))
+    rest_budget = max(1, int(cfg_w.get("rest_days") or cfg.get("rest_days", 1)))
 
     def status(d: dt.date) -> str:
         """'long' / 'quality' / 'rest' / 'other' for any day — done > override > template."""
@@ -979,7 +979,7 @@ def build() -> dict[str, Any]:
     day_sum = _day_summary(9)
 
     def _week_days(week_monday: dt.date, ph: dict[str, Any] | None, goal: dict[str, Any] = goal) -> list[dict[str, Any]]:
-        cfg = _config_for(goal)
+        cfg = {**_config_for(goal), **((ph or {}).get("counts") or {})}
         n_strength = (cfg.get("sessions") or {}).get("strength", 0)
         rest_budget = max(1, int(cfg.get("rest_days", 1)))
         goal_sport = "run" if goal.get("sport") == "run" else "bike"

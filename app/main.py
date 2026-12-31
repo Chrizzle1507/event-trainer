@@ -707,7 +707,7 @@ def update_event_config(event_id: int, body: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=tr("Event not found"))
     old = ev.get("config") or {}
     profile = {**(old.get("profile") or {}), **(body.get("profile") or {})}
-    new = {**body, **({"profile": profile} if profile else {}), **{k: old[k] for k in ("plan_start",) if k in old and not profile}}
+    new = {**{k: old[k] for k in ("build",) if k in old}, **body, **({"profile": profile} if profile else {}), **{k: old[k] for k in ("plan_start",) if k in old and not profile}}
     db.set_event_config(event_id, new)
     db.clear_auto_overrides_since(dt.date.today().isoformat())
     return {"status": "ok", "config": new}
