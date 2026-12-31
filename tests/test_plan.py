@@ -156,6 +156,28 @@ class EasyRuns(Case):
             self.assertEqual((got["title"], got["detail"]["dur"]), ("Easy run", day["detail"]["dur"]))
 
 
+class HardYesterday(Case):
+    """The hint after a hard day, also on a day the athlete changed."""
+
+    def note(self, kind: str, title: str, zone4: float) -> str:
+        self.setUp()
+        self.train(8)
+        self.event(21.1, 12, cfg={**config(run=4, bike=1, strength=1), "profile": {"created": Day.now.isoformat(), "goal": "time"}})
+        self.day(Day.now + dt.timedelta(days=3))
+        run = self._row(Day.now - dt.timedelta(days=1), "run", 9, 45)
+        db.upsert_activities([{**run, "raw": json.dumps({"hrTimeInZone_4": zone4 * 45 * 60})}])
+        db.set_override(Day.now.isoformat(), "bike", kind, title, "hard" if kind == "quality" else "easy")
+        today = suggestions.build()["today"]
+        self.assertTrue(today["edited"])
+        return i18n.localize(today, "de")["note"]
+
+    def test_hint(self) -> None:
+        both = self.note("quality", "Sweet spot / threshold", .5)
+        self.assertIn("Heute von dir angepasst. Gestern war hart", both)
+        for quiet in (self.note("easy", "Easy ride", .5), self.note("quality", "Sweet spot / threshold", 0)):
+            self.assertEqual(quiet, "Heute von dir angepasst.")
+
+
 class Honest(Case):
     def test_card_and_watch_agree(self) -> None:
         self.train(12)

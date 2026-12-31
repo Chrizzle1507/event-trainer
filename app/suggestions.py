@@ -1182,9 +1182,9 @@ def build() -> dict[str, Any]:
         if tw["done"]:
             today_s["edited"] = False
             today_s["note"] = None if tw["second"] and not tw["second"]["done"] else tr("Done for today.")
-        elif y_hard and tw["kind"] in ("quality", "long") and not today_edited:
-            # hint only: swapping the session is the athlete's call
-            today_s["note"] = tr("Yesterday was hard or long. If your legs are heavy, take it easy today.")
+        elif y_hard and tw["kind"] in ("quality", "long"):
+            # hint only: swapping the session is the athlete's call. Also on a day changed by hand, there it is easy to overlook
+            today_s["note"] = join(" ", filter(None, (note, tr("Yesterday was hard or long. If your legs are heavy, take it easy today."))))
     rows, special = rows_for(this_phase, monday)
     race_week = any(r[0] == "race" for r in rows.values())
     template = {**template, **{wd: r for wd, r in rows.items() if race_week or wd in special}}
