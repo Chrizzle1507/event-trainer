@@ -192,7 +192,7 @@ async function sendIndoor(date, btn, msgId) {
 function renderSuggest(s) {
   if (!s) return;
   lastSuggest = s;
-  renderToday(s); renderHints(s); renderWeek();
+  renderToday(s); renderRecovery(s.recovery); renderHints(s); renderWeek();
   $("#prepBox").innerHTML = racePrepHTML(s.race_prep, true);
   return api("/api/home").then(renderGauges).catch(() => {});
 }
@@ -304,6 +304,18 @@ function renderForm(f) {
   $("#tempoChart").parentElement.classList.toggle("hidden", !tempoChart);
 }
 async function holdPaces(on) { await api("/api/pace-hold", { method: "POST", body: JSON.stringify({ on }) }); await loadDashboard(); loadAnalyse(); }
+// what the last nights mean for today. Nothing changes without a click
+function renderRecovery(r) {
+  const b = (a, text, cls = "ghost") => `<button class="${cls} sm" onclick="answerRecovery('${a}', this)">${text}</button>`;
+  const btn = !r ? "" : { ask: b("fine", T`Good`) + b("bad", T`Not good`), offer: b("accept", T`Change today`, "") + b("keep", T`Keep my plan`), done: b("undo", T`Undo`), info: "" }[r.state];
+  $("#recoveryBox").innerHTML = !r ? "" : `<div class="hint"><div><p>${r.why.map(esc).join(" ")} ${r.state === "ask" ? `<b>${esc(r.text)}</b>` : esc(r.text)}</p>${btn ? `<div class="hint-btns">${btn}</div>` : ""}</div>${
+    r.state === "info" ? `<button class="quiet" title="${T`Hide for today`}" aria-label="${T`Hide for today`}" onclick="answerRecovery('keep', this)">${ic("x")}</button>` : ""}</div>`;
+}
+async function answerRecovery(answer, btn) {
+  $$("#recoveryBox button").forEach(x => x.disabled = true);
+  try { renderSuggest(await api("/api/recovery", { method: "POST", body: JSON.stringify({ answer }) })); }
+  catch (e) { toast(e.message); $$("#recoveryBox button").forEach(x => x.disabled = false); }
+}
 // hints can be dismissed for the rest of the week, they come back next Monday
 function renderHints(s) {
   const monday = s.week[0].date, hidden = warnHidden(monday);
@@ -825,18 +837,27 @@ async function openTrack() {
 let nightData, nightMonths = 3, nightCharts = [];
 const hm = min => { const m = Math.round(min); return `${~~(m / 60)}:${pad(m % 60)}`; }, whole = v => num(Math.round(v));
 const NIGHT = { sleep: { box: "#sleepBox", say: v => `${hm(v)} h`, color: "--strength" }, pulse: { box: "#pulseBox", say: v => T`${whole(v)} bpm`, color: "--fatigue" }, hrv: { box: "#hrvBox", say: v => `${whole(v)} ms`, color: "--run" } };
+const NIGHT_EXPLAIN = {
+  sleep: [T`While you sleep your body repairs itself and turns training into fitness. Adults should regularly get at least 7 hours, and many people need more when they train a lot.`,
+    T`One short night is no problem. Short nights in a row make training feel harder and recovery slower. The watch estimates your sleep from movement and pulse, so it can be somewhat off.`],
+  pulse: [T`This is how often your heart beats per minute when you are completely at rest. Endurance training lowers it over months, because the heart moves more blood with every beat.`,
+    T`What counts is the comparison with yourself. It goes up after hard days, little sleep, alcohol, in the heat and sometimes before you feel ill.`],
+  hrv: [T`The time between two heartbeats always varies a little. HRV says by how much, in milliseconds. A rested body varies more, a strained one less.`,
+    T`Do not compare your value with that of others, it depends a lot on age and genes. Alcohol, short nights, heat and illness lower it. A single night jumps around and the watch measures at the wrist, so only the average of a week counts.`] };
 segInit("#nightRange", "m", m => { nightMonths = +m; renderNights(nightData); });
 function renderNights(d) {
   nightData = d; nightCharts.forEach(c => c.destroy()); nightCharts = [];
   if (!d.on) return;
+  $("#nightSum").classList.toggle("hidden", !d.says.sum); $("#nightSum").textContent = d.says.sum || "";
   const today = dayNo(new Date().toISOString().slice(0, 10)), all = Object.keys(NIGHT).flatMap(k => d[k].points.map(p => dayNo(p[0])));
   const from = nightMonths ? today - Math.round(nightMonths * 30.44) : Math.min(today - 30, ...all);
   for (const [k, { box, say, color }] of Object.entries(NIGHT)) {
     const m = d[k], pts = m.points.filter(p => dayNo(p[0]) >= from), col = css(color), st = (a, b, c) => `<div><span class="muted">${a}</span><b>${b}</b><span class="muted">${c}</span></div>`;
     if (!m.last) { $(box).innerHTML = `<p class="muted">${T`No values yet. They come after a night with the watch on.`}</p>`; continue; }
     $(box).innerHTML = `<div class="vo2-stats">${st(T`Last night measured`, say(m.last[1]), fmtDate(m.last[0]))}${st(T`Average over 7 days`, m.week == null ? "–" : say(m.week), m.week_nights === 1 ? T`1 night` : T`${m.week_nights} nights`)}${
-      m.usual ? st(T`Your usual range`, `${say(m.usual[0]).replace(/ .*/, "")}–${say(m.usual[1])}`, T`from the last ${d.window} days`) : st(T`Your usual range`, "–", T`${m.recent} of ${d.enough} nights so far`)}</div>`
-      + (pts.length ? `<div class="chart-box"><canvas></canvas></div>` : `<p class="muted">${T`No nights in this period.`}</p>`);
+      m.usual ? st(T`Your usual range`, `${say(m.usual[0]).replace(/ .*/, "")}–${say(m.usual[1])}`, T`from the last ${d.window} days`) : st(T`Your usual range`, "–", T`${m.recent} of ${d.enough} nights so far`)}</div>${d.says[k].map(x => `<p class="night-say">${esc(x)}</p>`).join("")}`
+      + (pts.length ? `<div class="chart-box"><canvas></canvas></div>` : `<p class="muted">${T`No nights in this period.`}</p>`)
+      + `<details class="explain"><summary>${T`What does this value mean?`}</summary><div class="explain-body">${NIGHT_EXPLAIN[k].map(x => `<p>${x}</p>`).join("")}</div></details>`;
     if (!pts.length) continue;
     // a gap of more than a week interrupts the lines
     const xs = []; pts.forEach((p, i) => { const x = dayNo(p[0]); if (i && x - xs.at(-1).x > 7) xs.push({ x: x - 1, p: [] }); xs.push({ x, p }); });
@@ -856,22 +877,37 @@ function renderNights(d) {
 async function nightLine() {
   const n = I18N.nights ? (await api("/api/nights").catch(() => ({}))).today : null, el = $("#nightLine");
   el.classList.toggle("hidden", !n);
-  if (n) el.innerHTML = `${T`Last night`}: ${[T`${hm(n.sleep)} h sleep`, n.pulse && T`resting heart rate ${whole(n.pulse)}`, n.hrv && `HRV ${whole(n.hrv)} ms`].filter(Boolean).join(", ")}`;
+  if (n) el.innerHTML = `${T`Last night`}: ${[T`${hm(n.sleep)} h sleep`, n.pulse && T`resting heart rate ${whole(n.pulse)}`, n.hrv && `HRV ${whole(n.hrv)} ms`].filter(Boolean).join(", ")}. <button class="act-name" onclick="openPage('/analysis/recovery')">${T`What does it mean?`}</button>`;
 }
 function showNightSwitch(stored) {
   I18N.nights = !!I18N.nights;
   $$("#nightSeg button").forEach(b => b.classList.toggle("active", !!b.dataset.on === I18N.nights));
-  $("#anaView [data-v=nights]").classList.toggle("hidden", !I18N.nights);
+  $("#anaView [data-v=nights]").classList.toggle("hidden", !I18N.nights); showAdapt();
   const msg = $("#nightMsg"), n = stored === 1 ? T`1 night` : T`${stored} nights`; msg.className = "msg"; msg.innerHTML = "";
   if (I18N.nights) msg.innerHTML = stored ? T`${n} loaded.` : T`Garmin has no nights for you yet. They appear here after the next sync.`;
   else if (stored) { msg.innerHTML = `${T`Switched off. ${n} are still stored on this computer.`} <button class="ghost sm">${T`Delete them`}</button>`;
     msg.querySelector("button").onclick = async () => { await api("/api/nights", { method: "DELETE" }); showNightSwitch(0); toast(T`Deleted.`); }; }
 }
+// the second switch only makes sense with the nights themselves
+async function showAdapt(d) {
+  const on = I18N.nights && !!I18N.adapt, msg = $("#adaptMsg"); msg.className = "msg";
+  $$("#adaptSeg button").forEach(b => { b.classList.toggle("active", !!b.dataset.on === on); b.disabled = !I18N.nights; });
+  if (!I18N.nights) { msg.textContent = T`Switch on the recovery data first.`; return; }
+  if (!on) { msg.textContent = ""; return; }
+  d ||= (await api("/api/nights").catch(() => ({}))).adapt;
+  if (d && I18N.adapt) msg.textContent = !d.pulse ? T`Your sleep counts now. Your resting heart rate joins in after ${d.known} nights with the watch on.` : d.hrv ? T`Resting heart rate, sleep and HRV count now.`
+    : T`Resting heart rate and sleep count now. HRV joins in once you wear the watch on at least ${d.hrv_nights} nights a week.`;
+}
+segInit("#adaptSeg", "on", async on => {
+  if (!!on === !!I18N.adapt || !I18N.nights) return showAdapt();
+  try { const r = await api("/api/nights/adapt", { method: "POST", body: JSON.stringify({ on: !!on }) }); I18N.adapt = r.on; await showAdapt(r); loadDashboard(); }
+  catch (err) { await showAdapt(); const msg = $("#adaptMsg"); msg.className = "msg err"; msg.textContent = err.message; }
+});
 segInit("#nightSeg", "on", async on => {
   if (!!on === I18N.nights) return;
   const msg = $("#nightMsg"), seg = $$("#nightSeg button"); seg.forEach(b => b.disabled = true);
   msg.className = "msg"; msg.textContent = on ? T`Loading the nights of the last year …` : "";
-  try { const r = await api("/api/nights", { method: "POST", body: JSON.stringify({ on: !!on }) }); I18N.nights = r.on; showNightSwitch(r.stored); nightLine();
+  try { const r = await api("/api/nights", { method: "POST", body: JSON.stringify({ on: !!on }) }); I18N.nights = r.on; showNightSwitch(r.stored); loadDashboard();
     if (!r.on && anaView === "nights") { anaView = "overview"; $("[data-tab=analyse]").href = "/analysis"; }
   } catch (err) { showNightSwitch(0); msg.className = "msg err"; msg.textContent = err.message; }
   finally { seg.forEach(b => b.disabled = false); }

@@ -9,7 +9,7 @@ import re
 import threading
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -17,7 +17,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, suggestions, trend
+from . import analytics, coach, db, focus, garmin_sync, i18n, indoor, nights, outlook, readiness, suggestions, trend
 from . import insights as training_insights
 from .i18n import tr, why
 from .resize import minutes
@@ -107,7 +107,7 @@ def _page(lang: str) -> str:
     body = re.sub(r'\b(title|placeholder|aria-label)="([^"]+)"', lambda m: f'{m[1]}="{ui.get(m[2], m[2])}"', body)
     if (own := BASE / "static" / "local.css").exists():          # changes to the look on this computer only, not in git
         head = head.replace("</head>", f'  <link rel="stylesheet" href="/static/local.css?v={own.stat().st_mtime_ns}" />\n</head>')
-    data = json.dumps({"lang": lang, "nights": nights.enabled(), "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
+    data = json.dumps({"lang": lang, "nights": nights.enabled(), "adapt": readiness.switched_on(), "names": i18n.NAMES, "comma": lang in i18n.COMMA, "texts": ui}, ensure_ascii=False).replace("</", "<\\/")
     return (head.replace('<html lang="en">', f'<html lang="{lang}">').replace("</head>", f"  <script>window.I18N = {data};</script>\n</head>")
             + "<body>" + body)
 
@@ -411,7 +411,32 @@ class NightsIn(BaseModel):
 @app.get("/api/nights")
 @cached
 def get_nights() -> dict[str, Any]:
-    return nights.report()
+    return {**nights.report(), "adapt": readiness.status()}
+
+
+@app.post("/api/nights/adapt")
+def switch_adapt(body: NightsIn) -> dict[str, Any]:
+    db.set_setting("nights_adapt", body.on)
+    return readiness.status()
+
+
+class RecoveryIn(BaseModel):
+    answer: Literal["fine", "bad", "keep", "accept", "undo"]
+
+
+@app.post("/api/recovery")
+@spoken
+def answer_recovery(body: RecoveryIn) -> dict[str, Any]:
+    """The answer to the line about your recovery on the start page."""
+    if body.answer == "undo":
+        readiness.undo()
+    elif body.answer == "accept":
+        plan = suggestions.build()
+        if (plan["recovery"] or {}).get("state") == "offer":
+            readiness.accept(plan["recovery"], plan["week"][0]["date"])
+    else:
+        readiness.said(body.answer)
+    return suggestions.build()
 
 
 @app.post("/api/nights")

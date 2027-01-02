@@ -38,7 +38,9 @@ The interface speaks English and German (switch it in the settings).
 - **Analysis**: VO₂max from Garmin, how far you can already hold your goal pace, easy pace at the same pulse,
   long run stability, power curve, hard blocks on the bike with their pulse, fitness and fatigue, race times, kilometres of your shoes and bikes
 - **Recovery** (optional, off by default): sleep, resting heart rate and HRV with your usual range, for people
-  who wear the watch at night. Switch it on in the settings. It only shows numbers, the plan does not use them
+  who wear the watch at night. The app says in plain words what your values mean. Switch it on in the settings
+- **Training adapted to recovery** (optional, off by default): after a bad night, a high resting heart rate or a week of low
+  HRV the app suggests an easier day. Your plan only changes when you agree, and one click takes it back
 - **Map**: heat map of your routes
 - **To the watch**: sends runs and rides to your Garmin calendar when you click, every step with a length
   and a target pace or power
@@ -219,7 +221,8 @@ app/
   recovery.py      the days after a race
   race.py          goal check and race-day plan
   analytics.py     training load, race predictions, zones, personal bests
-  nights.py        optional: sleep, resting heart rate and HRV
+  nights.py        optional: sleep, resting heart rate and HRV, and what they mean
+  readiness.py     optional: an easier day after bad nights, only when you agree
   insights.py      analysis pages and the graphics on the start page
   garmin_sync.py   Garmin sign-in, sync and sending workouts
   indoor.py        hands bike sessions to Indoor TRAINer, if it runs

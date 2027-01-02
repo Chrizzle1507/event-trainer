@@ -161,6 +161,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; }
 .countdown { align-self: center; justify-self: end; text-align: right; }
 .countdown b { display: block; font-size: 2.7rem; line-height: 1; font-weight: 760; font-stretch: 118%; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .countdown span { font-size: .88rem; color: var(--muted); }
+.night-say { max-width: 72ch; margin-bottom: 8px; } .night-say:last-of-type { margin-bottom: 16px; } .night-sum { font-weight: 600; } #adaptSeg { margin-top: 12px; } #nightLine .act-name { display: inline; width: auto; min-height: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: .22em; }
 /* before the first sync */
 .folder { overflow-wrap: anywhere; }
 #dashboard.fresh > :not(#noData) { display: none; }
@@ -179,7 +180,7 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 24px 72px; }
 #nightLine { margin: 14px 4px 0; font-size: .95rem; }
 .hint { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 13px 8px 13px 18px; background: var(--panel); border-radius: var(--r); font-size: .95rem; }
 .hint div { flex: 1; padding-top: 2px; } .hint p + p { margin-top: 6px; }
-.hint > button { min-height: 40px; width: 40px; padding: 8px; margin-block: -6px; } .hint div button { margin-top: 10px; }
+.hint > button { min-height: 40px; width: 40px; padding: 8px; margin-block: -6px; } .hint div button { margin-top: 10px; } .hint-btns { display: flex; flex-wrap: wrap; gap: 0 10px; } #setup .panel h4 { margin: 22px 0 6px; }
 .fold { background: var(--panel); border-radius: var(--r); margin-top: 12px; box-shadow: var(--sc-e1); }
 .fold > summary { cursor: pointer; padding: 16px 20px; font-weight: 600; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fold > summary::-webkit-details-marker { display: none; }

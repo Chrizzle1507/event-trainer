@@ -12,7 +12,7 @@ import math
 import re
 from typing import Any
 
-from . import analytics, coach, db, focus, garmin_sync, outlook, recovery, trend
+from . import analytics, coach, db, focus, garmin_sync, outlook, readiness, recovery, trend
 from .athlete import hard_watts
 from .i18n import DAY_NAMES, apply, join, num, tr
 from .race import race_prep
@@ -1222,6 +1222,9 @@ def build() -> dict[str, Any]:
             # hint only: swapping the session is the athlete's call. Also on a day changed by hand, there it is easy to overlook
             today_s["note"] = join(" ", filter(None, (note, tr("Yesterday was hard or long. If your legs are heavy, take it easy today."))))
     rows, special = rows_for(this_phase, monday)
+    easier = readiness.advice(week, next_week, (cfg.get("profile") or {}).get("days") or {}, wd in special or bool((this_phase or {}).get("is_race_week")))
+    if easier and easier["state"] == "done":
+        today_s["note"] = None                          # the line about the recovery says it already
     race_week = any(r[0] == "race" for r in rows.values())
     template = {**template, **{wd: r for wd, r in rows.items() if race_week or wd in special}}
     warnings = _week_warnings(week, template, goal)
@@ -1235,7 +1238,7 @@ def build() -> dict[str, Any]:
             "fill": fill, "warnings": warnings, "missed": join(" ", filter(None, (
                 _missed_hint(week, template, overrides),
                 _big_strength_hint(week, _started(goal)) if n_strength and not special else None))) or None,
-            "has_event": not goal.get("is_default"), "form": form(), "track": goal_now and {k: v for k, v in goal_now.items() if k != "line"},
+            "has_event": not goal.get("is_default"), "recovery": easier, "form": form(), "track": goal_now and {k: v for k, v in goal_now.items() if k != "line"},
             "phase": this_phase, "next_phase": phase_ctx["next"] if phase_ctx else None,
             "after": recovery.week_info(monday), "next_after": recovery.week_info(monday + dt.timedelta(days=7)),
             "race_prep": race_prep(goal) if is_event and goal["days_left"] <= 14 else None}
@@ -1249,7 +1252,7 @@ def _week_warnings(week: list[dict[str, Any]], template: dict, goal: dict[str, A
     """
     warns = []
     planned_key = sum(1 for wd in range(7) if template[wd][0] in ("quality", "long"))
-    now_key = sum(1 for d in week if d["kind"] in ("quality", "long"))
+    now_key = sum(1 for d in week if d["kind"] in ("quality", "long")) + readiness.dropped(week[0]["date"])
     if now_key < planned_key and week[0]["date"] >= _started(goal):     # not in a week that began before the first use
         warns.append(tr("Only {now_key} of {planned_key} hard or long sessions are left in this week. “Reshuffle "
                         "rest of week” brings them back.", now_key=now_key, planned_key=planned_key))

@@ -79,9 +79,11 @@ These are decisions of the maintainer. Do not change them without asking.
   training and breaks, not only on one made-up runner.
 - The maintainer's rule for every marathon plan: never 30 km (or two and a half hours) on three weekends in a row. The middle
   one is shorter (`breather`). No exceptions.
+- Nights (sleep, resting heart rate, HRV): `nights.py` judges and explains them, always. `readiness.py` turns them into advice for
+  today, only with the second switch in the settings. It never changes the plan without a click, never makes anything harder, offers
+  one change a week (rest after three nights of high pulse excepted) and is silent in race weeks and after days without a night.
 - `config["build"]` = {"run": 1, "rest": -1}: from the build phase to the peak an easy run more and a rest day less, the taper
   goes back. Nothing else changes: the same hard sessions on the same days. Each week carries its set-up in `counts`.
-- Sleep, resting heart rate and HRV are optional, off by default and only shown. They must not influence the plan.
 - VO₂max comes from Garmin only, no own estimate.
 - Running and triathlon matter most, pure cycling events least.
 

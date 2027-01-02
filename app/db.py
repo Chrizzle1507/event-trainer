@@ -397,6 +397,16 @@ def del_override(date: str) -> None:
         conn.execute("DELETE FROM plan_second WHERE date = ?", (date,))
 
 
+def restore_overrides(rows: dict[str, dict[str, Any] | None]) -> None:
+    """Put these days back to what they were. None = the day had no change."""
+    with get_conn() as conn:
+        for date, r in rows.items():
+            conn.execute("DELETE FROM plan_overrides WHERE date = ?", (date,))
+            if r:
+                conn.execute("INSERT INTO plan_overrides (date, sport, kind, title, intensity, scale, auto) VALUES (?,?,?,?,?,?,?)",
+                             tuple(r[k] for k in ("date", "sport", "kind", "title", "intensity", "scale", "auto")))
+
+
 def set_second(date: str, sport: str, kind: str, title: str, intensity: str, auto: bool = False) -> None:
     with get_conn() as conn:
         conn.execute("INSERT OR REPLACE INTO plan_second (date, sport, kind, title, intensity, auto) "

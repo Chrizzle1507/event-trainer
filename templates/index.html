@@ -16,7 +16,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/style.css?v=75" />
+  <link rel="stylesheet" href="/static/style.css?v=76" />
 </head>
 <body>
 <!-- icon sprite -->
@@ -74,6 +74,7 @@
       <div id="todayBox" class="today-body"></div>
     </div>
     <p id="nightLine" class="muted hidden"></p>
+    <div id="recoveryBox"></div>
     <div id="hintBox"></div>
     <div id="prepBox"></div>
     <div id="weekBox"></div>
@@ -258,10 +259,11 @@
 
     <div class="ana hidden" data-ana="nights">
       <div class="panel-head">
-        <p class="muted">Only nights with the watch on. The training plan does not use these values.</p>
+        <p class="muted">Only nights with the watch on.</p>
         <div class="seg" id="nightRange">
           <button data-m="3" class="active">3 months</button><button data-m="12">1 year</button><button data-m="0">All time</button>
         </div></div>
+      <p id="nightSum" class="panel night-sum hidden"></p>
       <div class="panel"><h3>Sleep</h3><div id="sleepBox"></div></div>
       <div class="panel"><h3>Resting heart rate</h3><div id="pulseBox"></div></div>
       <div class="panel"><h3>Heart rate variability (HRV)</h3><div id="hrvBox"></div></div>
@@ -321,9 +323,13 @@
     </div>
     <div class="panel">
       <h3>Recovery data from Garmin</h3>
-      <p class="muted">Sleep, resting heart rate and HRV, for people who wear the watch at night. You get an extra page in the analysis. Your training plan stays the same.</p>
+      <p class="muted">Sleep, resting heart rate and HRV, for people who wear the watch at night. You get an extra page in the analysis.</p>
       <div class="seg" id="nightSeg"><button data-on="">Off</button><button data-on="1">On</button></div>
       <div id="nightMsg" class="msg"></div>
+      <h4>Adapt training to recovery</h4>
+      <p class="muted">If your resting heart rate is unusually high, your night was very short or your HRV stays low, the app suggests an easier day. Your plan only changes when you agree.</p>
+      <div class="seg" id="adaptSeg"><button data-on="">Off</button><button data-on="1">On</button></div>
+      <div id="adaptMsg" class="msg"></div>
     </div>
     <details class="fold"><summary>Reload an older period</summary>
       <div class="controls">
@@ -363,6 +369,6 @@
 </div>
 <div id="toast" class="toast hidden" role="status"></div>
 
-<script src="/static/app.js?v=80"></script>
+<script src="/static/app.js?v=81"></script>
 </body>
 </html>
